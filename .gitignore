@@ -1,0 +1,41 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+
+# Tests / tooling caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Env / secrets (keep only the example file)
+.env
+.env.*
+!.env.example
+prompt.txt
+
+# Django
+staticfiles/
+media/
+db.sqlite3
+*.log
+logs/
+
+# Archives / dumps
+*.zip
+*.stackdump
+
+# IDE / OS
+.vscode/
+.idea/
+.claude/settings.local.json
+.DS_Store
+Thumbs.db
+desktop.ini
