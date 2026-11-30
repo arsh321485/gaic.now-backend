@@ -15,10 +15,9 @@ venv/
 .coverage.*
 htmlcov/
 
-# Env / secrets (keep only the example file)
+# Env / secrets
 .env
 .env.*
-!.env.example
 prompt.txt
 
 # Django

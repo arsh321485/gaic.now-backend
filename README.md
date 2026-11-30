@@ -9,7 +9,22 @@ Requires Python 3.12 and [uv](https://docs.astral.sh/uv/).
 
 ```bash
 uv sync                      # create .venv and install dependencies
-cp .env.example .env         # then fill in SECRET_KEY and MONGODB_URI
+```
+
+Create a `.env` file in the project root:
+
+```
+DEBUG=True
+SECRET_KEY=<random secret>
+ALLOWED_HOSTS=localhost,127.0.0.1
+CORS_ALLOWED_ORIGINS=http://localhost:3000,http://localhost:5173
+MONGODB_URI=mongodb+srv://<user>:<password>@<cluster>.mongodb.net/?appName=Cluster0
+MONGODB_NAME=gaic
+```
+
+## Run
+
+```bash
 uv run python manage.py migrate
 uv run python manage.py createsuperuser
 uv run python manage.py runserver
