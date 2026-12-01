@@ -63,6 +63,14 @@ def _is_allowed_redirect(url):
     return parts.scheme in ("http", "https") and _origin(url) in settings.CORS_ALLOWED_ORIGINS
 
 
+def _keep_opener(response):
+    # Django's default COOP "same-origin" makes the browser cut the popup off
+    # from the frontend tab that opened it (window.opener becomes null), so the
+    # callback page could not postMessage the tokens nor open Teams.
+    response["Cross-Origin-Opener-Policy"] = "unsafe-none"
+    return response
+
+
 def teams_url(tenant_id):
     return "https://teams.microsoft.com/?" + urlencode({"tenantId": tenant_id})
 
@@ -120,7 +128,7 @@ def microsoft_login(request):
         SCOPES, redirect_uri=_callback_url(request), prompt="select_account"
     )
     request.session[SESSION_KEY] = {"flow": flow, "frontend": redirect_uri}
-    return HttpResponseRedirect(flow["auth_uri"])
+    return _keep_opener(HttpResponseRedirect(flow["auth_uri"]))
 
 
 @require_GET
@@ -150,7 +158,7 @@ def microsoft_callback(request):
             raise MicrosoftLoginError("This account is disabled.")
     except MicrosoftLoginError as exc:
         context["payload"] = {"type": "MICROSOFT_LOGIN", "success": False, "error": str(exc)}
-        return render(request, "users/microsoft_callback.html", context, status=400)
+        return _keep_opener(render(request, "users/microsoft_callback.html", context, status=400))
 
     refresh = RefreshToken.for_user(user)
     context["teams_url"] = teams_url(claims["tid"])
@@ -163,4 +171,4 @@ def microsoft_callback(request):
         "teams_url": context["teams_url"],
     }
     logger.info("Microsoft login: user=%s new=%s", user.pk, is_new_user)
-    return render(request, "users/microsoft_callback.html", context)
+    return _keep_opener(render(request, "users/microsoft_callback.html", context))

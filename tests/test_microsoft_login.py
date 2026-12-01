@@ -124,6 +124,20 @@ def test_cancelled_sign_in(msal_app, db):
     assert payload(res)["error"] == "Microsoft sign-in was cancelled."
 
 
+def test_popup_keeps_its_opener(msal_app, db):
+    # COOP "same-origin" (Django's default) nulls window.opener in the popup,
+    # which silently breaks postMessage and the Teams redirect in real browsers.
+    client = Client()
+    login = client.get("/api/v1/auth/microsoft/login/", {"redirect_uri": FRONTEND})
+    assert login["Cross-Origin-Opener-Policy"] == "unsafe-none"
+    ok = client.get("/api/v1/auth/microsoft/callback/", {"code": "c", "state": "abc"})
+    assert ok["Cross-Origin-Opener-Policy"] == "unsafe-none"
+    err = Client().get("/api/v1/auth/microsoft/callback/", {"code": "c", "state": "abc"})
+    assert err["Cross-Origin-Opener-Policy"] == "unsafe-none"
+    # The rest of the API keeps Django's safer default.
+    assert Client().get("/api/v1/health/")["Cross-Origin-Opener-Policy"] == "same-origin"
+
+
 def test_tokens_are_not_leaked_into_html_unescaped(msal_app, db):
     claims = {**CLAIMS, "name": "</script><script>alert(1)</script>"}
     msal_app.acquire_token_by_auth_code_flow.return_value = {"id_token_claims": claims}
