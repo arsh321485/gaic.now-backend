@@ -2,9 +2,14 @@
 Create (or find) the "GAIC.now" team in the signed-in user's Microsoft Teams.
 
 Runs during the Microsoft login callback with that login's delegated Graph
-token (scopes Team.Create + Team.ReadBasic.All); the token is never stored.
-Teams creates a team asynchronously (HTTP 202), so we poll briefly for it to
-become readable; if it is still provisioning, the next login picks it up.
+token (scopes Team.Create, Team.ReadBasic.All, Channel.Create,
+Channel.ReadBasic.All); the token is never stored. Teams creates a team
+asynchronously (HTTP 202), so we poll briefly for it to become readable; if it
+is still provisioning, the next login picks it up.
+
+The team gets the GAIC channels below; any that are missing (e.g. a team made
+before a channel was added to the list) are created on the next login. The
+popup opens the dashboard channel.
 
 Nothing here raises: any failure is recorded on the TeamsWorkspace and
 reported as a status, so a Teams problem never blocks the login itself.
@@ -24,6 +29,13 @@ logger = logging.getLogger(__name__)
 GRAPH = "https://graph.microsoft.com/v1.0"
 TEAM_NAME = "GAIC.now"
 TEAM_DESCRIPTION = "GAIC.now: AI governance and compliance updates for your organization."
+DASHBOARD_CHANNEL = "GAIC Dashboard"
+CHANNELS = [
+    (DASHBOARD_CHANNEL, "GAIC.now dashboard for your AI compliance status."),
+    ("GAIC Governance", "AI governance obligations and policies."),
+    ("GAIC Alerts", "New and upcoming AI regulation alerts and deadlines."),
+    ("GAIC Reports", "GAIC.now compliance reports."),
+]
 TIMEOUT = 10
 # Total wait for a new team to become readable: POLL_ATTEMPTS * POLL_INTERVAL seconds.
 POLL_ATTEMPTS = 8
@@ -55,10 +67,48 @@ def _read_team(token, team_id):
     return resp.json() if resp.status_code == 200 else None
 
 
-def _mark_ready(workspace, team):
+def _ensure_channels(token, team_id):
+    """Create any missing GAIC channels; return the team's channels by lowercase name."""
+    resp = _graph("GET", f"/teams/{team_id}/channels?$select=id,displayName,webUrl", token)
+    if resp.status_code != 200:
+        logger.warning("Listing channels of %s failed: %s", team_id, resp.status_code)
+        return {}
+    existing = {(c.get("displayName") or "").lower(): c for c in resp.json().get("value", [])}
+
+    for name, description in CHANNELS:
+        if name.lower() in existing:
+            continue
+        created = _graph(
+            "POST",
+            f"/teams/{team_id}/channels",
+            token,
+            json={"displayName": name, "description": description, "membershipType": "standard"},
+        )
+        if created.status_code in (200, 201):
+            existing[name.lower()] = created.json()
+        else:
+            logger.warning(
+                "Creating channel %r in %s failed: %s %s",
+                name,
+                team_id,
+                created.status_code,
+                created.text[:300],
+            )
+    return existing
+
+
+def _mark_ready(workspace, team, token):
     workspace.team_id = team["id"]
     workspace.team_name = team.get("displayName") or TEAM_NAME
     workspace.web_url = team.get("webUrl") or ""
+    try:
+        dashboard = _ensure_channels(token, workspace.team_id).get(DASHBOARD_CHANNEL.lower())
+    except Exception:
+        logger.exception("Ensuring GAIC channels failed for team %s", workspace.team_id)
+        dashboard = None
+    if dashboard:
+        workspace.dashboard_channel_id = dashboard.get("id") or ""
+        workspace.web_url = dashboard.get("webUrl") or workspace.web_url
     workspace.status = TeamsWorkspace.Status.READY
     workspace.error = ""
     workspace.save()
@@ -113,7 +163,7 @@ def _create_team(token, workspace):
         time.sleep(POLL_INTERVAL)
         team = _read_team(token, workspace.team_id)
         if team:
-            return _mark_ready(workspace, team)
+            return _mark_ready(workspace, team, token)
     return _result(workspace)
 
 
@@ -130,7 +180,7 @@ def ensure_gaic_team(access_token, user, tenant_id):
         if workspace and workspace.team_id:
             team = _read_team(access_token, workspace.team_id)
             if team:
-                return _mark_ready(workspace, team)
+                return _mark_ready(workspace, team, access_token)
             if workspace.status == TeamsWorkspace.Status.PROVISIONING:
                 return _result(workspace)
             if workspace.status == TeamsWorkspace.Status.READY:
@@ -143,7 +193,7 @@ def ensure_gaic_team(access_token, user, tenant_id):
             if not workspace:
                 workspace = TeamsWorkspace(tenant_id=tenant_id, created_by=user)
             team = _read_team(access_token, joined["id"]) or joined
-            return _mark_ready(workspace, team)
+            return _mark_ready(workspace, team, access_token)
 
         if not workspace:
             try:

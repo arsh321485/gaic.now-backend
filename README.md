@@ -56,14 +56,17 @@ returns.
 During sign-in the backend also makes sure the user's organization has a
 **GAIC.now** team in Microsoft Teams (`apps/teams_bot/provisioning.py`): it is
 created on the first sign-in from that organization (one team per Microsoft
-tenant, General channel only), and the popup then opens that team. If the team
+tenant) with the channels GAIC Dashboard, GAIC Governance, GAIC Alerts and
+GAIC Reports (missing ones are added on later sign-ins), and the popup then
+opens the GAIC Dashboard channel. If the team
 is still being provisioned, cannot be created, or the user is not a member, the
 popup opens Teams' home page instead and login still succeeds.
 
 **Azure setup:** App registrations → New registration → add a **Web** redirect URI
 `http://localhost:8000/api/v1/auth/microsoft/callback/` (plus the production URL),
 create a client secret, and put the IDs in `.env`. API permissions (Microsoft
-Graph, delegated): `User.Read`, `Team.Create`, `Team.ReadBasic.All`, then
+Graph, delegated): `User.Read`, `Team.Create`, `Team.ReadBasic.All`,
+`Channel.Create`, `Channel.ReadBasic.All`, then
 **Grant admin consent** for the organization.
 
 **Frontend:** the page's origin must be listed in `CORS_ALLOWED_ORIGINS`, and the
@@ -103,7 +106,7 @@ those users get an error and should keep signing in with their password.
 config/            settings, urls, Mongo-specific contrib app configs
 apps/core/         shared utilities, health check
 apps/users/        custom User model, auth endpoints
-apps/teams_bot/    Microsoft Teams: GAIC.now team per organization (later: bot, cards)
+apps/teams_bot/    Microsoft Teams: GAIC.now team + channels per organization (later: bot, cards)
 mongo_migrations/  migrations for Django contrib apps (ObjectId primary keys)
 tests/
 ```

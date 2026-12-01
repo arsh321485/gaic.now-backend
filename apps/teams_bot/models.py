@@ -16,6 +16,8 @@ class TeamsWorkspace(models.Model):
     tenant_id = models.CharField(max_length=64, unique=True)
     team_id = models.CharField(max_length=64, blank=True, default="")
     team_name = models.CharField(max_length=256, blank=True, default="")
+    dashboard_channel_id = models.CharField(max_length=128, blank=True, default="")
+    # Link the login popup opens: the dashboard channel, else the team.
     web_url = models.URLField(max_length=2000, blank=True, default="")
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.CREATING)
     error = models.TextField(blank=True, default="")

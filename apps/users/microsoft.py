@@ -32,10 +32,18 @@ from .serializers import UserSerializer
 logger = logging.getLogger(__name__)
 
 SESSION_KEY = "microsoft_auth_flow"
-# openid/profile/offline_access are added by MSAL itself. Team.Create and
-# Team.ReadBasic.All let the login create/find the organization's GAIC.now team
-# (apps.teams_bot); an organization's admin may have to consent to them once.
-SCOPES = ["User.Read", "email", "Team.Create", "Team.ReadBasic.All"]
+# openid/profile/offline_access are added by MSAL itself. The Team.* and
+# Channel.* scopes let the login create/find the organization's GAIC.now team
+# and its channels (apps.teams_bot); an organization's admin may have to
+# consent to them once.
+SCOPES = [
+    "User.Read",
+    "email",
+    "Team.Create",
+    "Team.ReadBasic.All",
+    "Channel.Create",
+    "Channel.ReadBasic.All",
+]
 
 
 class MicrosoftLoginError(Exception):
