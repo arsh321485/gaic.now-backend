@@ -24,7 +24,13 @@ DEBUG = env("DEBUG")
 ALLOWED_HOSTS = [
     "localhost",
     "127.0.0.1",
+    "gaic-now-backend.onrender.com",
 ]
+
+# Render terminates HTTPS at its proxy and forwards plain HTTP; trust its header
+# so Django sees requests as https (correct absolute URLs, e.g. the Microsoft
+# login callback, and working admin/CSRF checks).
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 
 # Application definition
@@ -48,6 +54,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "whitenoise.middleware.WhiteNoiseMiddleware",
     "corsheaders.middleware.CorsMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
