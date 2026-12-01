@@ -23,6 +23,19 @@ def ms_settings(settings):
     settings.CORS_ALLOWED_ORIGINS = [FRONTEND]
 
 
+@pytest.fixture(autouse=True)
+def gaic_team():
+    """Team provisioning is tested in test_teams_provisioning.py; stub it here."""
+    with patch("apps.users.microsoft.ensure_gaic_team") as ensure:
+        ensure.return_value = {
+            "status": "failed",
+            "team_id": "",
+            "team_name": "GAIC.now",
+            "web_url": "",
+        }
+        yield ensure
+
+
 @pytest.fixture
 def msal_app():
     with patch("apps.users.microsoft._msal_app") as factory:
@@ -81,6 +94,25 @@ def test_first_sign_in_creates_user_and_opens_teams(msal_app, db):
     assert user.first_name == "Priya" and user.last_name == "Sharma"
     assert user.login_provider == "microsoft"
     assert not user.has_usable_password()
+
+
+def test_sign_in_opens_the_gaic_team_when_ready(msal_app, gaic_team, db):
+    msal_app.acquire_token_by_auth_code_flow.return_value = {
+        "id_token_claims": CLAIMS,
+        "access_token": "graph-token",
+    }
+    team_url = "https://teams.microsoft.com/l/team/19%3Aabc%40thread.tacv2/conversations"
+    gaic_team.return_value = {
+        "status": "ready",
+        "team_id": "team-1",
+        "team_name": "GAIC.now",
+        "web_url": team_url,
+    }
+    data = payload(sign_in(Client()))
+    assert data["teams_url"] == team_url
+    assert data["teams_team"] == {"status": "ready", "team_id": "team-1", "team_name": "GAIC.now"}
+    token, user, tenant = gaic_team.call_args.args
+    assert token == "graph-token" and tenant == TENANT and user.ms_oid == CLAIMS["oid"]
 
 
 def test_second_sign_in_finds_same_user(msal_app, db):

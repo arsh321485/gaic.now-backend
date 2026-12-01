@@ -50,14 +50,21 @@ uv run python manage.py runserver
 ## Sign in with Microsoft (Teams)
 
 One button handles both sign-up and login: a new Microsoft user gets an account
-on first sign-in. After signing in, the popup tab opens Microsoft Teams for the
-user's organization and the gaic.now tab receives the same JWTs that
-`/auth/login/` returns.
+on first sign-in. The gaic.now tab receives the same JWTs that `/auth/login/`
+returns.
+
+During sign-in the backend also makes sure the user's organization has a
+**GAIC.now** team in Microsoft Teams (`apps/teams_bot/provisioning.py`): it is
+created on the first sign-in from that organization (one team per Microsoft
+tenant, General channel only), and the popup then opens that team. If the team
+is still being provisioned, cannot be created, or the user is not a member, the
+popup opens Teams' home page instead and login still succeeds.
 
 **Azure setup:** App registrations → New registration → add a **Web** redirect URI
 `http://localhost:8000/api/v1/auth/microsoft/callback/` (plus the production URL),
-create a client secret, and put the IDs in `.env`. API permission `User.Read`
-(delegated) is enough; no admin consent is needed.
+create a client secret, and put the IDs in `.env`. API permissions (Microsoft
+Graph, delegated): `User.Read`, `Team.Create`, `Team.ReadBasic.All`, then
+**Grant admin consent** for the organization.
 
 **Frontend:** the page's origin must be listed in `CORS_ALLOWED_ORIGINS`, and the
 login URL must be opened in a popup/new tab (not the same tab).
@@ -78,7 +85,8 @@ window.addEventListener("message", (event) => {
   if (data.success) {
     localStorage.setItem("access", data.tokens.access);
     localStorage.setItem("refresh", data.tokens.refresh);
-    // data.user, data.is_new_user, data.teams_url are also available.
+    // data.user, data.is_new_user, data.teams_url and data.teams_team
+    // ({status, team_id, team_name}) are also available.
     // The popup tab now opens Microsoft Teams by itself.
   } else {
     alert(data.error);  // popup closes itself after a few seconds
@@ -95,6 +103,7 @@ those users get an error and should keep signing in with their password.
 config/            settings, urls, Mongo-specific contrib app configs
 apps/core/         shared utilities, health check
 apps/users/        custom User model, auth endpoints
+apps/teams_bot/    Microsoft Teams: GAIC.now team per organization (later: bot, cards)
 mongo_migrations/  migrations for Django contrib apps (ObjectId primary keys)
 tests/
 ```

@@ -50,6 +50,7 @@ INSTALLED_APPS = [
     # Local
     "apps.core",
     "apps.users",
+    "apps.teams_bot",
 ]
 
 MIDDLEWARE = [

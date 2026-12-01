@@ -24,15 +24,18 @@ from django.urls import reverse
 from django.views.decorators.http import require_GET
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from apps.teams_bot.provisioning import ensure_gaic_team
+
 from .models import User
 from .serializers import UserSerializer
 
 logger = logging.getLogger(__name__)
 
 SESSION_KEY = "microsoft_auth_flow"
-# openid/profile/offline_access are added by MSAL itself. Nothing here needs
-# admin consent, so users from any organization can sign in.
-SCOPES = ["User.Read", "email"]
+# openid/profile/offline_access are added by MSAL itself. Team.Create and
+# Team.ReadBasic.All let the login create/find the organization's GAIC.now team
+# (apps.teams_bot); an organization's admin may have to consent to them once.
+SCOPES = ["User.Read", "email", "Team.Create", "Team.ReadBasic.All"]
 
 
 class MicrosoftLoginError(Exception):
@@ -160,8 +163,10 @@ def microsoft_callback(request):
         context["payload"] = {"type": "MICROSOFT_LOGIN", "success": False, "error": str(exc)}
         return _keep_opener(render(request, "users/microsoft_callback.html", context, status=400))
 
+    team = ensure_gaic_team(result.get("access_token", ""), user, claims["tid"])
+
     refresh = RefreshToken.for_user(user)
-    context["teams_url"] = teams_url(claims["tid"])
+    context["teams_url"] = team["web_url"] or teams_url(claims["tid"])
     context["payload"] = {
         "type": "MICROSOFT_LOGIN",
         "success": True,
@@ -169,6 +174,11 @@ def microsoft_callback(request):
         "user": UserSerializer(user).data,
         "is_new_user": is_new_user,
         "teams_url": context["teams_url"],
+        "teams_team": {
+            "status": team["status"],
+            "team_id": team["team_id"],
+            "team_name": team["team_name"],
+        },
     }
     logger.info("Microsoft login: user=%s new=%s", user.pk, is_new_user)
     return _keep_opener(render(request, "users/microsoft_callback.html", context))

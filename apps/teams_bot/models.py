@@ -1,0 +1,32 @@
+from django.conf import settings
+from django.db import models
+
+
+class TeamsWorkspace(models.Model):
+    """The GAIC.now team in one organization's (tenant's) Microsoft Teams."""
+
+    class Status(models.TextChoices):
+        CREATING = "creating", "Creating"
+        PROVISIONING = "provisioning", "Provisioning"
+        READY = "ready", "Ready"
+        FAILED = "failed", "Failed"
+
+    # One GAIC.now team per Microsoft tenant, so users of the same organization
+    # never create duplicate teams.
+    tenant_id = models.CharField(max_length=64, unique=True)
+    team_id = models.CharField(max_length=64, blank=True, default="")
+    team_name = models.CharField(max_length=256, blank=True, default="")
+    web_url = models.URLField(max_length=2000, blank=True, default="")
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.CREATING)
+    error = models.TextField(blank=True, default="")
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "teams_workspaces"
+
+    def __str__(self):
+        return f"{self.team_name or 'GAIC.now'} ({self.tenant_id}, {self.status})"
