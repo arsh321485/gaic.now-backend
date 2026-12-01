@@ -13,15 +13,18 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 env = environ.Env(
     DEBUG=(bool, False),
-    ALLOWED_HOSTS=(list, []),
-    CORS_ALLOWED_ORIGINS=(list, []),
     MONGODB_NAME=(str, "gaic"),
 )
 environ.Env.read_env(BASE_DIR / ".env")
 
 SECRET_KEY = env("SECRET_KEY")
 DEBUG = env("DEBUG")
-ALLOWED_HOSTS = env("ALLOWED_HOSTS")
+# Hostnames this backend is served on (no scheme, no port). Add production
+# and test domains here when they are known.
+ALLOWED_HOSTS = [
+    "localhost",
+    "127.0.0.1",
+]
 
 
 # Application definition
@@ -130,7 +133,26 @@ SPECTACULAR_SETTINGS = {
     "SERVE_INCLUDE_SCHEMA": False,
 }
 
-CORS_ALLOWED_ORIGINS = env("CORS_ALLOWED_ORIGINS")
+# Frontend sites (scheme + host + port) allowed to call this API. The same list
+# decides where Microsoft login may send tokens, so only add our own frontends
+# here, never third-party sites (Microsoft, Slack, ...).
+CORS_ALLOWED_ORIGINS = [
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+]
+
+
+# Microsoft (Entra ID / Teams) login. Frontend redirect_uri must be one of
+# CORS_ALLOWED_ORIGINS. TENANT_ID: a tenant GUID (one organization only),
+# "organizations" (any work/school account) or "common" (also personal accounts).
+
+MICROSOFT_CLIENT_ID = env("MICROSOFT_CLIENT_ID", default="")
+MICROSOFT_CLIENT_SECRET = env("MICROSOFT_CLIENT_SECRET", default="")
+MICROSOFT_TENANT_ID = env("MICROSOFT_TENANT_ID", default="organizations")
+# Optional: defaults to <this server>/api/v1/auth/microsoft/callback/
+MICROSOFT_REDIRECT_URI = env("MICROSOFT_REDIRECT_URI", default="")
 
 
 # Internationalization

@@ -16,10 +16,13 @@ Create a `.env` file in the project root:
 ```
 DEBUG=True
 SECRET_KEY=<random secret>
-ALLOWED_HOSTS=localhost,127.0.0.1
-CORS_ALLOWED_ORIGINS=http://localhost:3000,http://localhost:5173
 MONGODB_URI=mongodb+srv://<user>:<password>@<cluster>.mongodb.net/?appName=Cluster0
 MONGODB_NAME=gaic
+
+# Microsoft login (Azure App Registration) — optional
+MICROSOFT_CLIENT_ID=
+MICROSOFT_CLIENT_SECRET=
+MICROSOFT_TENANT_ID=organizations
 ```
 
 ## Run
@@ -39,8 +42,52 @@ uv run python manage.py runserver
 | `POST /api/v1/auth/login/` | Get JWT `access` / `refresh` tokens |
 | `POST /api/v1/auth/refresh/` | Refresh access token |
 | `GET/PATCH /api/v1/auth/me/` | Current user (Bearer token) |
+| `GET  /api/v1/auth/microsoft/login/?redirect_uri=` | Sign in / sign up with Microsoft (open in a popup) |
+| `GET  /api/v1/auth/microsoft/callback/` | Microsoft redirects here; not called by the frontend |
 | `/api/docs/` | Swagger UI |
 | `/admin/` | Django admin |
+
+## Sign in with Microsoft (Teams)
+
+One button handles both sign-up and login: a new Microsoft user gets an account
+on first sign-in. After signing in, the popup tab opens Microsoft Teams for the
+user's organization and the gaic.now tab receives the same JWTs that
+`/auth/login/` returns.
+
+**Azure setup:** App registrations → New registration → add a **Web** redirect URI
+`http://localhost:8000/api/v1/auth/microsoft/callback/` (plus the production URL),
+create a client secret, and put the IDs in `.env`. API permission `User.Read`
+(delegated) is enough; no admin consent is needed.
+
+**Frontend:** the page's origin must be listed in `CORS_ALLOWED_ORIGINS`, and the
+login URL must be opened in a popup/new tab (not the same tab).
+
+```js
+const API = "http://localhost:8000";
+
+function signInWithMicrosoft() {
+  const url = `${API}/api/v1/auth/microsoft/login/?redirect_uri=${encodeURIComponent(window.location.origin)}`;
+  window.open(url, "microsoft-login", "width=520,height=680");
+}
+
+window.addEventListener("message", (event) => {
+  if (event.origin !== new URL(API).origin) return;   // only trust our backend
+  const data = event.data;
+  if (data?.type !== "MICROSOFT_LOGIN") return;
+
+  if (data.success) {
+    localStorage.setItem("access", data.tokens.access);
+    localStorage.setItem("refresh", data.tokens.refresh);
+    // data.user, data.is_new_user, data.teams_url are also available.
+    // The popup tab now opens Microsoft Teams by itself.
+  } else {
+    alert(data.error);  // popup closes itself after a few seconds
+  }
+});
+```
+
+Accounts that already exist with email/password are not linked automatically;
+those users get an error and should keep signing in with their password.
 
 ## Project layout
 

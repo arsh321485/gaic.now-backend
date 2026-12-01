@@ -1,0 +1,49 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>gaic.now - Microsoft sign-in</title>
+  <style>
+    body { font-family: system-ui, sans-serif; text-align: center; margin-top: 15vh; color: #222; }
+    .error { color: #b00020; }
+  </style>
+</head>
+<body>
+  {% if payload.success %}
+    <h2>Signed in to gaic.now</h2>
+    <p>Opening Microsoft Teams&hellip;</p>
+  {% else %}
+    <h2 class="error">Could not sign in</h2>
+    <p>{{ payload.error }}</p>
+    {% if frontend_url %}<p><a href="{{ frontend_url }}">Back to gaic.now</a></p>{% endif %}
+  {% endif %}
+
+  {{ payload|json_script:"payload" }}
+  {{ frontend_origin|json_script:"frontend-origin" }}
+  {{ frontend_url|json_script:"frontend-url" }}
+  {{ teams_url|default:""|json_script:"teams-url" }}
+  <script>
+    (function () {
+      var read = function (id) { return JSON.parse(document.getElementById(id).textContent); };
+      var payload = read("payload");
+      var origin = read("frontend-origin");
+      var frontendUrl = read("frontend-url");
+      var teamsUrl = read("teams-url");
+
+      if (window.opener && origin) {
+        // Only the frontend origin that started the login receives the tokens.
+        window.opener.postMessage(payload, origin);
+        if (payload.success) {
+          window.location.replace(teamsUrl);
+        } else {
+          setTimeout(function () { window.close(); }, 4000);
+        }
+      } else if (payload.success && frontendUrl) {
+        // Opened in the same tab instead of a popup: tokens cannot be handed
+        // over safely, so go back to the frontend and let it retry in a popup.
+        window.location.replace(frontendUrl);
+      }
+    })();
+  </script>
+</body>
+</html>
