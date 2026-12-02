@@ -33,6 +33,12 @@ def bot_messages(request):
         return HttpResponse(status=400)
 
     kind = activity.get("type")
+    logger.info(
+        "Teams activity %s from channel %s, service %s",
+        kind,
+        activity.get("channelId"),
+        activity.get("serviceUrl"),
+    )
     try:
         if kind in ("conversationUpdate", "installationUpdate"):
             if install.bot_added(activity):

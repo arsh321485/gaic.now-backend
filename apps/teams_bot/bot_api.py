@@ -4,6 +4,7 @@ Microsoft Graph (create channels with the team's RSC grant).
 """
 
 import time
+from urllib.parse import quote
 
 import requests
 from django.conf import settings
@@ -94,12 +95,19 @@ def post_to_channel(service_url, tenant_id, channel_id, activity):
 
 def reply(service_url, activity, reply_activity):
     """Reply in the conversation an incoming activity came from."""
-    conversation_id = activity["conversation"]["id"]
+    conversation_id = quote(activity["conversation"]["id"], safe="")
+    activity_id = quote(activity["id"], safe="")
     return _connector(
         "POST",
         service_url,
-        f"/{conversation_id}/activities/{activity['id']}",
-        {**reply_activity, "replyToId": activity["id"]},
+        f"/{conversation_id}/activities/{activity_id}",
+        {
+            **reply_activity,
+            "replyToId": activity["id"],
+            "from": activity.get("recipient"),
+            "recipient": activity.get("from"),
+            "conversation": activity.get("conversation"),
+        },
     )
 
 

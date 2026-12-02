@@ -7,7 +7,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from django.test import Client
 
-from apps.teams_bot import auth, install
+from apps.teams_bot import auth, bot_api, install
 from apps.teams_bot.models import TeamsWorkspace
 from apps.users.models import User
 
@@ -278,6 +278,57 @@ def test_token_signed_by_another_key_is_rejected(jwks):
     other = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     with pytest.raises(auth.BotAuthError):
         auth.verify_request(f"Bearer {make_token(other)}")
+
+
+@pytest.mark.parametrize(
+    "issuer",
+    [
+        f"https://sts.windows.net/{TENANT}/",
+        f"https://login.microsoftonline.com/{TENANT}/v2.0",
+    ],
+)
+def test_single_tenant_bot_token_from_our_entra_tenant_is_accepted(settings, jwks, rsa_key, issuer):
+    settings.MICROSOFT_BOT_TENANT_ID = TENANT
+    claims = auth.verify_request(f"Bearer {make_token(rsa_key, iss=issuer)}")
+    assert claims["iss"] == issuer
+
+
+def test_entra_token_from_another_tenant_is_rejected(settings, jwks, rsa_key):
+    settings.MICROSOFT_BOT_TENANT_ID = TENANT
+    other = "https://sts.windows.net/99999999-0000-0000-0000-000000000000/"
+    with pytest.raises(auth.BotAuthError, match="Untrusted issuer"):
+        auth.verify_request(f"Bearer {make_token(rsa_key, iss=other)}")
+
+
+def test_each_issuer_uses_its_own_signing_keys(settings):
+    settings.MICROSOFT_BOT_TENANT_ID = TENANT
+    auth._jwk_clients.clear()
+    try:
+        assert auth._jwks(auth.ISSUER).uri == auth.JWKS_URL
+        entra = auth._jwks(f"https://sts.windows.net/{TENANT}/").uri
+        assert entra == f"https://login.microsoftonline.com/{TENANT}/discovery/v2.0/keys"
+    finally:
+        auth._jwk_clients.clear()
+
+
+def test_reply_encodes_ids_and_addresses_the_user():
+    activity = {
+        "id": "act|1",
+        "conversation": {"id": "conv|abc"},
+        "from": {"id": "user-1"},
+        "recipient": {"id": "bot-1"},
+    }
+    with (
+        patch("apps.teams_bot.bot_api.connector_token", return_value="t"),
+        patch("apps.teams_bot.bot_api.requests.request") as request,
+    ):
+        request.return_value = MagicMock(status_code=200, content=b"{}", json=lambda: {})
+        bot_api.reply("https://webchat.botframework.com/", activity, {"type": "message"})
+    method, url = request.call_args.args
+    body = request.call_args.kwargs["json"]
+    assert url == "https://webchat.botframework.com/v3/conversations/conv%7Cabc/activities/act%7C1"
+    assert body["from"] == {"id": "bot-1"} and body["recipient"] == {"id": "user-1"}
+    assert body["replyToId"] == "act|1"
 
 
 # --- public app info -------------------------------------------------------------------
