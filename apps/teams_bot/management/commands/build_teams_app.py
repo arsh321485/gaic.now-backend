@@ -32,10 +32,13 @@ RSC_PERMISSIONS = [
 def manifest(version):
     backend, frontend = urlsplit(settings.BACKEND_URL), urlsplit(settings.FRONTEND_URL)
     return {
-        "$schema": "https://developer.microsoft.com/en-us/json-schemas/teams/v1.17/MicrosoftTeams.schema.json",
-        "manifestVersion": "1.17",
+        "$schema": "https://developer.microsoft.com/en-us/json-schemas/teams/v1.25/MicrosoftTeams.schema.json",
+        "manifestVersion": "1.25",
         "version": version,
         "id": settings.TEAMS_APP_ID,
+        # Required by Teams for new uploads: the app works in standard, shared
+        # and private channels (it only uses its own channels' basics).
+        "supportsChannelFeatures": "tier1",
         "developer": {
             "name": "SecureITLab",
             "websiteUrl": settings.FRONTEND_URL,
