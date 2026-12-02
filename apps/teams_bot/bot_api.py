@@ -1,0 +1,112 @@
+"""
+Outgoing calls for the Teams bot: Bot Connector (send messages) and app-only
+Microsoft Graph (create channels with the team's RSC grant).
+"""
+
+import time
+
+import requests
+from django.conf import settings
+
+TIMEOUT = 15
+CONNECTOR_SCOPE = "https://api.botframework.com/.default"
+GRAPH_SCOPE = "https://graph.microsoft.com/.default"
+
+# (tenant, scope) -> (token, expires_at); tokens live ~1 hour.
+_tokens = {}
+
+
+class BotApiError(Exception):
+    pass
+
+
+def _client_credentials_token(tenant_id, scope):
+    cached = _tokens.get((tenant_id, scope))
+    if cached and time.time() < cached[1] - 60:
+        return cached[0]
+    resp = requests.post(
+        f"https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token",
+        data={
+            "grant_type": "client_credentials",
+            "client_id": settings.MICROSOFT_CLIENT_ID,
+            "client_secret": settings.MICROSOFT_CLIENT_SECRET,
+            "scope": scope,
+        },
+        timeout=TIMEOUT,
+    )
+    data = resp.json()
+    if "access_token" not in data:
+        raise BotApiError(f"Token for {tenant_id} failed: {data.get('error')}")
+    _tokens[(tenant_id, scope)] = (data["access_token"], time.time() + int(data["expires_in"]))
+    return data["access_token"]
+
+
+def connector_token():
+    """Bot Connector token. Single-tenant bot: issued by our own (home) tenant."""
+    return _client_credentials_token(settings.MICROSOFT_BOT_TENANT_ID, CONNECTOR_SCOPE)
+
+
+def graph_app_token(tenant_id):
+    """
+    App-only Graph token for the CUSTOMER's tenant. Installing the Teams app
+    into a team grants its RSC permissions (Channel.Create.Group, ...) to
+    tokens issued for that tenant; no admin consent is involved.
+    """
+    return _client_credentials_token(tenant_id, GRAPH_SCOPE)
+
+
+def graph(method, path, tenant_id, **kwargs):
+    return requests.request(
+        method,
+        f"https://graph.microsoft.com/v1.0{path}",
+        headers={"Authorization": f"Bearer {graph_app_token(tenant_id)}"},
+        timeout=TIMEOUT,
+        **kwargs,
+    )
+
+
+def _connector(method, service_url, path, payload):
+    resp = requests.request(
+        method,
+        f"{service_url.rstrip('/')}/v3/conversations{path}",
+        headers={"Authorization": f"Bearer {connector_token()}"},
+        json=payload,
+        timeout=TIMEOUT,
+    )
+    if resp.status_code >= 300:
+        raise BotApiError(f"Connector {method} {path} failed: {resp.status_code} {resp.text[:300]}")
+    return resp.json() if resp.content else {}
+
+
+def post_to_channel(service_url, tenant_id, channel_id, activity):
+    """Start a new post (thread) in a team channel."""
+    return _connector(
+        "POST",
+        service_url,
+        "",
+        {
+            "isGroup": True,
+            "channelData": {"channel": {"id": channel_id}, "tenant": {"id": tenant_id}},
+            "activity": activity,
+        },
+    )
+
+
+def reply(service_url, activity, reply_activity):
+    """Reply in the conversation an incoming activity came from."""
+    conversation_id = activity["conversation"]["id"]
+    return _connector(
+        "POST",
+        service_url,
+        f"/{conversation_id}/activities/{activity['id']}",
+        {**reply_activity, "replyToId": activity["id"]},
+    )
+
+
+def card_activity(card):
+    return {
+        "type": "message",
+        "attachments": [
+            {"contentType": "application/vnd.microsoft.card.adaptive", "content": card}
+        ],
+    }

@@ -44,6 +44,8 @@ uv run python manage.py runserver
 | `GET/PATCH /api/v1/auth/me/` | Current user (Bearer token) |
 | `GET  /api/v1/auth/microsoft/login/?redirect_uri=` | Sign in / sign up with Microsoft (open in a popup) |
 | `GET  /api/v1/auth/microsoft/callback/` | Microsoft redirects here; not called by the frontend |
+| `GET  /api/v1/teams/app/` | Teams app id + install link for "Add to Microsoft Teams" (public) |
+| `POST /api/v1/teams/bot/messages/` | Teams bot endpoint; called only by Microsoft Bot Framework |
 | `/api/docs/` | Swagger UI |
 | `/admin/` | Django admin |
 
@@ -53,21 +55,44 @@ One button handles both sign-up and login: a new Microsoft user gets an account
 on first sign-in. The gaic.now tab receives the same JWTs that `/auth/login/`
 returns.
 
-During sign-in the backend also makes sure the user's organization has a
-**GAIC.now** team in Microsoft Teams (`apps/teams_bot/provisioning.py`): it is
-created on the first sign-in from that organization (one team per Microsoft
-tenant) with the channels GAIC Dashboard, GAIC Governance, GAIC Alerts and
-GAIC Reports (missing ones are added on later sign-ins), and the popup then
-opens the GAIC Dashboard channel. If the team
-is still being provisioned, cannot be created, or the user is not a member, the
-popup opens Teams' home page instead and login still succeeds.
+Sign-in asks only for `User.Read` and `email`, which users approve themselves,
+so it never needs an organization's admin. After sign-in the popup opens the
+organization's **GAIC Dashboard** channel once the gaic.now Teams app is set up
+(below), otherwise Teams' home page.
 
-**Azure setup:** App registrations → New registration → add a **Web** redirect URI
+**Azure setup:** App registrations → New registration (supported account types:
+any organizational directory) → add a **Web** redirect URI
 `http://localhost:8000/api/v1/auth/microsoft/callback/` (plus the production URL),
-create a client secret, and put the IDs in `.env`. API permissions (Microsoft
-Graph, delegated): `User.Read`, `Team.Create`, `Team.ReadBasic.All`,
-`Channel.Create`, `Channel.ReadBasic.All`, then
-**Grant admin consent** for the organization.
+create a client secret, and put the IDs in `.env` (`MICROSOFT_TENANT_ID=organizations`).
+API permissions (Microsoft Graph, delegated): `User.Read`, `email`, `openid`,
+`profile`, `offline_access`; no admin consent needed.
+
+## Microsoft Teams app (`apps/teams_bot`)
+
+When someone adds the gaic.now Teams app to a team, the bot creates the channels
+GAIC Dashboard, GAIC Governance, GAIC Alerts and GAIC Reports and posts a welcome
+card in GAIC Dashboard. The app uses RSC (resource-specific consent) permissions,
+granted for that one team by the team's owner while adding the app, so no tenant
+admin is involved (unless an organization's policy blocks third-party apps).
+
+Setup:
+1. **Azure Bot** resource (Azure portal → Create → Azure Bot): type *Single Tenant*,
+   *Use existing app registration* with `MICROSOFT_CLIENT_ID` / the home tenant id.
+   Configuration → Messaging endpoint:
+   `https://gaic-now-backend.onrender.com/api/v1/teams/bot/messages/`.
+   Channels → add **Microsoft Teams**.
+2. `.env` / Render: `MICROSOFT_BOT_TENANT_ID=<home tenant id>`.
+3. Build the app package and upload it to Teams (Apps → Manage your apps →
+   Upload an app; or Teams admin center → Manage apps; later Partner Center for
+   the Teams Store):
+
+   ```bash
+   uv run python manage.py build_teams_app --app-version 1.0.0   # -> dist/gaic-now-teams-app.zip
+   ```
+
+   Replace the placeholder icons in `apps/teams_bot/teams_app/` with the real
+   logo (color.png 192×192, outline.png 32×32 white on transparent), and bump
+   `--app-version` for every new upload.
 
 **Frontend:** the page's origin must be listed in `CORS_ALLOWED_ORIGINS`, and the
 login URL must be opened in a popup/new tab (not the same tab).
@@ -106,7 +131,7 @@ those users get an error and should keep signing in with their password.
 config/            settings, urls, Mongo-specific contrib app configs
 apps/core/         shared utilities, health check
 apps/users/        custom User model, auth endpoints
-apps/teams_bot/    Microsoft Teams: GAIC.now team + channels per organization (later: bot, cards)
+apps/teams_bot/    Microsoft Teams app + bot: GAIC channels via RSC on install (later: cards)
 mongo_migrations/  migrations for Django contrib apps (ObjectId primary keys)
 tests/
 ```

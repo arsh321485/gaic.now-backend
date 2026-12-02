@@ -164,6 +164,19 @@ MICROSOFT_TENANT_ID = env("MICROSOFT_TENANT_ID", default="organizations")
 MICROSOFT_REDIRECT_URI = env("MICROSOFT_REDIRECT_URI", default="")
 
 
+# Microsoft Teams app + bot (apps.teams_bot). The bot uses the same app
+# registration as Microsoft login; its Azure Bot resource is single-tenant,
+# homed in our own tenant, so Bot Connector tokens come from that tenant.
+
+MICROSOFT_BOT_TENANT_ID = env("MICROSOFT_BOT_TENANT_ID", default="")
+# Teams app id in the app manifest; must never change once the app is published.
+TEAMS_APP_ID = "1605cee7-af4c-4236-a20f-221a277e9053"
+BACKEND_URL = "https://gaic-now-backend.onrender.com"
+FRONTEND_URL = "https://gaic-now-frontend-mu.vercel.app"
+# Microsoft AI Cloud Partner Program (MPN) id, from Partner Center; empty until enrolled.
+MICROSOFT_PARTNER_ID = env("MICROSOFT_PARTNER_ID", default="")
+
+
 # Internationalization
 
 LANGUAGE_CODE = "en-us"

@@ -24,7 +24,7 @@ from django.urls import reverse
 from django.views.decorators.http import require_GET
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from apps.teams_bot.provisioning import ensure_gaic_team
+from apps.teams_bot.models import TeamsWorkspace
 
 from .models import User
 from .serializers import UserSerializer
@@ -32,18 +32,10 @@ from .serializers import UserSerializer
 logger = logging.getLogger(__name__)
 
 SESSION_KEY = "microsoft_auth_flow"
-# openid/profile/offline_access are added by MSAL itself. The Team.* and
-# Channel.* scopes let the login create/find the organization's GAIC.now team
-# and its channels (apps.teams_bot); an organization's admin may have to
-# consent to them once.
-SCOPES = [
-    "User.Read",
-    "email",
-    "Team.Create",
-    "Team.ReadBasic.All",
-    "Channel.Create",
-    "Channel.ReadBasic.All",
-]
+# openid/profile/offline_access are added by MSAL itself. Keep this to
+# low-risk scopes users can approve themselves, so sign-in never needs an
+# admin. Teams channels are created by the Teams app (apps.teams_bot), not here.
+SCOPES = ["User.Read", "email"]
 
 
 class MicrosoftLoginError(Exception):
@@ -171,10 +163,12 @@ def microsoft_callback(request):
         context["payload"] = {"type": "MICROSOFT_LOGIN", "success": False, "error": str(exc)}
         return _keep_opener(render(request, "users/microsoft_callback.html", context, status=400))
 
-    team = ensure_gaic_team(result.get("access_token", ""), user, claims["tid"])
+    # Set up by the gaic.now Teams app when it is added to a team (apps.teams_bot).
+    workspace = TeamsWorkspace.objects.filter(tenant_id=claims["tid"]).first()
+    ready = workspace is not None and workspace.status == TeamsWorkspace.Status.READY
 
     refresh = RefreshToken.for_user(user)
-    context["teams_url"] = team["web_url"] or teams_url(claims["tid"])
+    context["teams_url"] = (ready and workspace.web_url) or teams_url(claims["tid"])
     context["payload"] = {
         "type": "MICROSOFT_LOGIN",
         "success": True,
@@ -183,9 +177,9 @@ def microsoft_callback(request):
         "is_new_user": is_new_user,
         "teams_url": context["teams_url"],
         "teams_team": {
-            "status": team["status"],
-            "team_id": team["team_id"],
-            "team_name": team["team_name"],
+            "status": workspace.status if workspace else "not_installed",
+            "team_id": workspace.team_id if workspace else "",
+            "team_name": workspace.team_name if workspace else "",
         },
     }
     logger.info("Microsoft login: user=%s new=%s", user.pk, is_new_user)

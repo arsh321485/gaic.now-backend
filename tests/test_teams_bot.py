@@ -1,0 +1,291 @@
+import json
+import time
+from unittest.mock import MagicMock, patch
+
+import jwt
+import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
+from django.test import Client
+
+from apps.teams_bot import auth, install
+from apps.teams_bot.models import TeamsWorkspace
+from apps.users.models import User
+
+URL = "/api/v1/teams/bot/messages/"
+TENANT = "11111111-2222-3333-4444-555555555555"
+GROUP = "aaaa1111-0000-0000-0000-000000000001"
+BOT = "28:test-client"
+SERVICE = "https://smba.trafficmanager.net/in/"
+DASHBOARD_ID = "19:dash@thread.tacv2"
+DASHBOARD_URL = "https://teams.microsoft.com/l/channel/19%3Adash%40thread.tacv2/GAIC%20Dashboard"
+INSTALLER = "bbbbbbbb-0000-0000-0000-000000000002"
+
+
+class FakeResponse:
+    def __init__(self, status_code, body=None):
+        self.status_code = status_code
+        self._body = body or {}
+        self.text = str(self._body)
+
+    def json(self):
+        return self._body
+
+
+def channel(name):
+    if name == install.DASHBOARD_CHANNEL:
+        return {"id": DASHBOARD_ID, "displayName": name, "webUrl": DASHBOARD_URL}
+    return {"id": f"19:{name}@thread.tacv2", "displayName": name, "webUrl": f"https://t/{name}"}
+
+
+class FakeGraph:
+    """App-only Graph for one team: lists `existing` channels, creates the rest."""
+
+    def __init__(self, existing=("General",), create_status=201, list_status=200):
+        self.existing = list(existing)
+        self.create_status = create_status
+        self.list_status = list_status
+        self.created = []
+
+    def __call__(self, method, path, tenant_id, **kwargs):
+        assert tenant_id == TENANT and path.startswith(f"/teams/{GROUP}/channels")
+        if method == "GET":
+            return FakeResponse(self.list_status, {"value": [channel(n) for n in self.existing]})
+        name = kwargs["json"]["displayName"]
+        if self.create_status != 201:
+            return FakeResponse(self.create_status)
+        self.created.append(name)
+        return FakeResponse(201, channel(name))
+
+
+def install_activity(kind="conversationUpdate"):
+    activity = {
+        "type": kind,
+        "serviceUrl": SERVICE,
+        "recipient": {"id": BOT},
+        "from": {"id": "29:x", "aadObjectId": INSTALLER},
+        "conversation": {"id": "19:general@thread.tacv2"},
+        "channelData": {
+            "tenant": {"id": TENANT},
+            "team": {"id": "19:general@thread.tacv2", "aadGroupId": GROUP, "name": "GAIC.now"},
+        },
+    }
+    if kind == "installationUpdate":
+        activity["action"] = "add"
+    else:
+        activity["membersAdded"] = [{"id": BOT}]
+    return activity
+
+
+@pytest.fixture(autouse=True)
+def bot_settings(settings):
+    settings.MICROSOFT_CLIENT_ID = "test-client"
+
+
+@pytest.fixture
+def trusted():
+    """Skip Bot Framework signature checks (tested separately below)."""
+    with patch("apps.teams_bot.views.verify_request", return_value={}):
+        yield
+
+
+@pytest.fixture
+def connector():
+    with (
+        patch("apps.teams_bot.bot_api.post_to_channel") as post,
+        patch("apps.teams_bot.bot_api.reply") as reply,
+    ):
+        yield MagicMock(post=post, reply=reply)
+
+
+def send(activity):
+    return Client().post(URL, json.dumps(activity), content_type="application/json")
+
+
+def run_install(graph, activity=None):
+    with patch("apps.teams_bot.bot_api.graph", graph):
+        return send(activity or install_activity())
+
+
+# --- installing the app into a team ---------------------------------------------------
+
+
+def test_install_creates_gaic_channels_and_welcomes_in_dashboard(trusted, connector, db):
+    installer = User.objects.create_user(
+        "priya@contoso.com", email="priya@contoso.com", ms_oid=INSTALLER, ms_tenant_id=TENANT
+    )
+    graph = FakeGraph()
+    assert run_install(graph).status_code == 200
+
+    assert graph.created == ["GAIC Dashboard", "GAIC Governance", "GAIC Alerts", "GAIC Reports"]
+    ws = TeamsWorkspace.objects.get(tenant_id=TENANT)
+    assert ws.status == "ready" and ws.team_id == GROUP and ws.team_name == "GAIC.now"
+    assert ws.dashboard_channel_id == DASHBOARD_ID and ws.web_url == DASHBOARD_URL
+    assert ws.created_by == installer
+
+    service_url, tenant_id, channel_id, activity = connector.post.call_args.args
+    assert (service_url, tenant_id, channel_id) == (SERVICE, TENANT, DASHBOARD_ID)
+    card = activity["attachments"][0]
+    assert card["contentType"] == "application/vnd.microsoft.card.adaptive"
+    assert card["content"]["body"][0]["text"] == "gaic.now is set up"
+
+
+def test_installation_update_event_is_handled_too(trusted, connector, db):
+    graph = FakeGraph()
+    run_install(graph, install_activity("installationUpdate"))
+    assert len(graph.created) == 4
+    assert TeamsWorkspace.objects.get(tenant_id=TENANT).status == "ready"
+
+
+def test_redelivered_install_creates_nothing_and_does_not_repeat_welcome(trusted, connector, db):
+    names = ["General", *(name for name, _ in install.CHANNELS)]
+    graph = FakeGraph(existing=names)
+    run_install(graph)
+
+    assert graph.created == []
+    connector.post.assert_not_called()
+    assert TeamsWorkspace.objects.get(tenant_id=TENANT).web_url == DASHBOARD_URL
+
+
+def test_only_missing_channels_are_created(trusted, connector, db):
+    graph = FakeGraph(existing=["General", "GAIC Dashboard", "gaic alerts"])
+    run_install(graph)
+    assert graph.created == ["GAIC Governance", "GAIC Reports"]
+    connector.post.assert_not_called()
+
+
+def test_install_without_installer_account_still_works(trusted, connector, db):
+    run_install(FakeGraph())
+    ws = TeamsWorkspace.objects.get(tenant_id=TENANT)
+    assert ws.status == "ready" and ws.created_by is None
+
+
+def test_graph_failure_marks_failed_but_acknowledges_teams(trusted, connector, db):
+    res = run_install(FakeGraph(list_status=403))
+    assert res.status_code == 200
+    ws = TeamsWorkspace.objects.get(tenant_id=TENANT)
+    assert ws.status == "failed" and "403" in ws.error
+
+
+def test_channel_creation_refused_keeps_team_without_dashboard(trusted, connector, db):
+    run_install(FakeGraph(create_status=403))
+    ws = TeamsWorkspace.objects.get(tenant_id=TENANT)
+    assert ws.status == "ready" and ws.web_url == ""
+    connector.post.assert_not_called()
+
+
+def test_reinstall_into_another_team_moves_the_workspace(trusted, connector, db):
+    TeamsWorkspace.objects.create(tenant_id=TENANT, team_id="old-team", status="removed")
+    run_install(FakeGraph())
+    ws = TeamsWorkspace.objects.get(tenant_id=TENANT)
+    assert ws.team_id == GROUP and ws.status == "ready"
+    assert TeamsWorkspace.objects.count() == 1
+
+
+def test_personal_install_provisions_nothing(trusted, connector, db):
+    activity = install_activity()
+    del activity["channelData"]["team"]
+    graph = MagicMock()
+    with patch("apps.teams_bot.bot_api.graph", graph):
+        assert send(activity).status_code == 200
+    graph.assert_not_called()
+    assert not TeamsWorkspace.objects.exists()
+
+
+@pytest.mark.parametrize("kind", ["conversationUpdate", "installationUpdate"])
+def test_removing_the_app_marks_workspace_removed(trusted, connector, db, kind):
+    TeamsWorkspace.objects.create(tenant_id=TENANT, team_id=GROUP, status="ready")
+    activity = install_activity(kind)
+    if kind == "installationUpdate":
+        activity["action"] = "remove"
+    else:
+        activity["membersAdded"] = []
+        activity["membersRemoved"] = [{"id": BOT}]
+    send(activity)
+    assert TeamsWorkspace.objects.get(tenant_id=TENANT).status == "removed"
+
+
+def test_message_gets_a_help_reply(trusted, connector, db):
+    activity = {
+        "type": "message",
+        "id": "act-1",
+        "text": "hi",
+        "serviceUrl": SERVICE,
+        "conversation": {"id": "19:general@thread.tacv2"},
+    }
+    send(activity)
+    service_url, incoming, reply = connector.reply.call_args.args
+    assert service_url == SERVICE and incoming["id"] == "act-1"
+    assert "gaic.now" in reply["text"]
+
+
+# --- request authentication ------------------------------------------------------------
+
+
+def test_requests_without_valid_bot_token_are_rejected(db):
+    assert send(install_activity()).status_code == 401
+    res = Client().post(
+        URL,
+        json.dumps(install_activity()),
+        content_type="application/json",
+        HTTP_AUTHORIZATION="Bearer not-a-jwt",
+    )
+    assert res.status_code == 401
+    assert not TeamsWorkspace.objects.exists()
+
+
+@pytest.fixture(scope="module")
+def rsa_key():
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+def make_token(key, **overrides):
+    claims = {
+        "iss": auth.ISSUER,
+        "aud": "test-client",
+        "exp": int(time.time()) + 300,
+        **overrides,
+    }
+    return jwt.encode(claims, key, algorithm="RS256")
+
+
+@pytest.fixture
+def jwks(rsa_key):
+    client = MagicMock()
+    client.get_signing_key_from_jwt.return_value = MagicMock(key=rsa_key.public_key())
+    with patch("apps.teams_bot.auth._jwks", return_value=client):
+        yield
+
+
+def test_valid_bot_framework_token_is_accepted(jwks, rsa_key):
+    claims = auth.verify_request(f"Bearer {make_token(rsa_key)}")
+    assert claims["aud"] == "test-client"
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"aud": "someone-elses-bot"},
+        {"iss": "https://evil.example.com"},
+        {"exp": int(time.time()) - 60},
+    ],
+)
+def test_wrong_audience_issuer_or_expired_token_is_rejected(jwks, rsa_key, overrides):
+    with pytest.raises(auth.BotAuthError):
+        auth.verify_request(f"Bearer {make_token(rsa_key, **overrides)}")
+
+
+def test_token_signed_by_another_key_is_rejected(jwks):
+    other = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    with pytest.raises(auth.BotAuthError):
+        auth.verify_request(f"Bearer {make_token(other)}")
+
+
+# --- public app info -------------------------------------------------------------------
+
+
+def test_teams_app_info_for_frontend(settings):
+    res = Client().get("/api/v1/teams/app/")
+    assert res.json() == {
+        "app_id": settings.TEAMS_APP_ID,
+        "install_url": f"https://teams.microsoft.com/l/app/{settings.TEAMS_APP_ID}",
+    }

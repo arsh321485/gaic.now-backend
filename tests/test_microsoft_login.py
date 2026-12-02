@@ -4,6 +4,7 @@ from unittest.mock import patch
 import pytest
 from django.test import Client
 
+from apps.teams_bot.models import TeamsWorkspace
 from apps.users.models import User
 
 FRONTEND = "http://localhost:5173"
@@ -21,19 +22,6 @@ def ms_settings(settings):
     settings.MICROSOFT_CLIENT_ID = "test-client"
     settings.MICROSOFT_CLIENT_SECRET = "test-secret"
     settings.CORS_ALLOWED_ORIGINS = [FRONTEND]
-
-
-@pytest.fixture(autouse=True)
-def gaic_team():
-    """Team provisioning is tested in test_teams_provisioning.py; stub it here."""
-    with patch("apps.users.microsoft.ensure_gaic_team") as ensure:
-        ensure.return_value = {
-            "status": "failed",
-            "team_id": "",
-            "team_name": "GAIC.now",
-            "web_url": "",
-        }
-        yield ensure
 
 
 @pytest.fixture
@@ -96,23 +84,36 @@ def test_first_sign_in_creates_user_and_opens_teams(msal_app, db):
     assert not user.has_usable_password()
 
 
-def test_sign_in_opens_the_gaic_team_when_ready(msal_app, gaic_team, db):
-    msal_app.acquire_token_by_auth_code_flow.return_value = {
-        "id_token_claims": CLAIMS,
-        "access_token": "graph-token",
-    }
-    team_url = "https://teams.microsoft.com/l/team/19%3Aabc%40thread.tacv2/conversations"
-    gaic_team.return_value = {
-        "status": "ready",
-        "team_id": "team-1",
-        "team_name": "GAIC.now",
-        "web_url": team_url,
-    }
+def test_sign_in_only_asks_for_scopes_users_can_approve(msal_app, db):
+    # Anything beyond these needs an admin in many organizations.
+    Client().get("/api/v1/auth/microsoft/login/", {"redirect_uri": FRONTEND})
+    scopes = msal_app.initiate_auth_code_flow.call_args.args[0]
+    assert set(scopes) <= {"User.Read", "email"}
+
+
+def test_sign_in_without_teams_app_reports_not_installed(msal_app, db):
     data = payload(sign_in(Client()))
-    assert data["teams_url"] == team_url
+    assert data["teams_team"] == {"status": "not_installed", "team_id": "", "team_name": ""}
+    assert data["teams_url"] == f"https://teams.microsoft.com/?tenantId={TENANT}"
+
+
+def test_sign_in_opens_gaic_dashboard_once_the_teams_app_set_it_up(msal_app, db):
+    dashboard = "https://teams.microsoft.com/l/channel/19%3Adash%40thread.tacv2/GAIC%20Dashboard"
+    TeamsWorkspace.objects.create(
+        tenant_id=TENANT, team_id="team-1", team_name="GAIC.now", status="ready", web_url=dashboard
+    )
+    data = payload(sign_in(Client()))
+    assert data["teams_url"] == dashboard
     assert data["teams_team"] == {"status": "ready", "team_id": "team-1", "team_name": "GAIC.now"}
-    token, user, tenant = gaic_team.call_args.args
-    assert token == "graph-token" and tenant == TENANT and user.ms_oid == CLAIMS["oid"]
+
+
+def test_sign_in_ignores_a_removed_teams_app(msal_app, db):
+    TeamsWorkspace.objects.create(
+        tenant_id=TENANT, team_id="team-1", status="removed", web_url="https://t/old"
+    )
+    data = payload(sign_in(Client()))
+    assert data["teams_url"] == f"https://teams.microsoft.com/?tenantId={TENANT}"
+    assert data["teams_team"]["status"] == "removed"
 
 
 def test_second_sign_in_finds_same_user(msal_app, db):

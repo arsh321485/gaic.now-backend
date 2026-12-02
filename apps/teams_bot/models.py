@@ -10,9 +10,10 @@ class TeamsWorkspace(models.Model):
         PROVISIONING = "provisioning", "Provisioning"
         READY = "ready", "Ready"
         FAILED = "failed", "Failed"
+        REMOVED = "removed", "App removed"
 
-    # One GAIC.now team per Microsoft tenant, so users of the same organization
-    # never create duplicate teams.
+    # One GAIC.now team per Microsoft tenant: the team the gaic.now Teams app
+    # was last installed into.
     tenant_id = models.CharField(max_length=64, unique=True)
     team_id = models.CharField(max_length=64, blank=True, default="")
     team_name = models.CharField(max_length=256, blank=True, default="")
