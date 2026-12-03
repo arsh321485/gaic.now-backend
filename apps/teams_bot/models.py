@@ -21,6 +21,8 @@ class TeamsWorkspace(models.Model):
     # Link the login popup opens: the dashboard channel, else the team.
     web_url = models.URLField(max_length=2000, blank=True, default="")
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.CREATING)
+    # Whether the gaic.now Teams app (bot) is currently added to the team.
+    bot_installed = models.BooleanField(default=False)
     error = models.TextField(blank=True, default="")
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL

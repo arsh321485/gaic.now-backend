@@ -10,4 +10,5 @@ urlpatterns = [
     path("me/", views.MeView.as_view(), name="me"),
     path("microsoft/login/", microsoft.microsoft_login, name="microsoft-login"),
     path("microsoft/callback/", microsoft.microsoft_callback, name="microsoft-callback"),
+    path("microsoft/teams-setup/", microsoft.microsoft_teams_setup, name="microsoft-teams-setup"),
 ]

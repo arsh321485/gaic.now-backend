@@ -136,9 +136,14 @@ def test_installation_update_event_is_handled_too(trusted, connector, db):
     assert TeamsWorkspace.objects.get(tenant_id=TENANT).status == "ready"
 
 
+ALL_CHANNELS = ["General", *(name for name, _ in install.CHANNELS)]
+
+
 def test_redelivered_install_creates_nothing_and_does_not_repeat_welcome(trusted, connector, db):
-    names = ["General", *(name for name, _ in install.CHANNELS)]
-    graph = FakeGraph(existing=names)
+    TeamsWorkspace.objects.create(
+        tenant_id=TENANT, team_id=GROUP, status="ready", bot_installed=True
+    )
+    graph = FakeGraph(existing=ALL_CHANNELS)
     run_install(graph)
 
     assert graph.created == []
@@ -146,11 +151,23 @@ def test_redelivered_install_creates_nothing_and_does_not_repeat_welcome(trusted
     assert TeamsWorkspace.objects.get(tenant_id=TENANT).web_url == DASHBOARD_URL
 
 
+def test_bot_added_to_team_made_by_teams_setup_welcomes_once(trusted, connector, db):
+    # Teams setup (login) already created the team and channels; the bot comes later.
+    TeamsWorkspace.objects.create(tenant_id=TENANT, team_id=GROUP, status="ready")
+    graph = FakeGraph(existing=ALL_CHANNELS)
+    run_install(graph)
+    run_install(graph)  # Teams redelivers the event
+
+    assert graph.created == []
+    connector.post.assert_called_once()
+    assert TeamsWorkspace.objects.get(tenant_id=TENANT).bot_installed is True
+
+
 def test_only_missing_channels_are_created(trusted, connector, db):
     graph = FakeGraph(existing=["General", "GAIC Dashboard", "gaic alerts"])
     run_install(graph)
     assert graph.created == ["GAIC Governance", "GAIC Reports"]
-    connector.post.assert_not_called()
+    connector.post.assert_called_once()
 
 
 def test_install_without_installer_account_still_works(trusted, connector, db):
@@ -193,7 +210,9 @@ def test_personal_install_provisions_nothing(trusted, connector, db):
 
 @pytest.mark.parametrize("kind", ["conversationUpdate", "installationUpdate"])
 def test_removing_the_app_marks_workspace_removed(trusted, connector, db, kind):
-    TeamsWorkspace.objects.create(tenant_id=TENANT, team_id=GROUP, status="ready")
+    TeamsWorkspace.objects.create(
+        tenant_id=TENANT, team_id=GROUP, status="ready", bot_installed=True
+    )
     activity = install_activity(kind)
     if kind == "installationUpdate":
         activity["action"] = "remove"
@@ -201,7 +220,8 @@ def test_removing_the_app_marks_workspace_removed(trusted, connector, db, kind):
         activity["membersAdded"] = []
         activity["membersRemoved"] = [{"id": BOT}]
     send(activity)
-    assert TeamsWorkspace.objects.get(tenant_id=TENANT).status == "removed"
+    ws = TeamsWorkspace.objects.get(tenant_id=TENANT)
+    assert ws.status == "removed" and ws.bot_installed is False
 
 
 def test_message_gets_a_help_reply(trusted, connector, db):

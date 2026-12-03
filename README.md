@@ -56,16 +56,25 @@ on first sign-in. The gaic.now tab receives the same JWTs that `/auth/login/`
 returns.
 
 Sign-in asks only for `User.Read` and `email`, which users approve themselves,
-so it never needs an organization's admin. After sign-in the popup opens the
-organization's **GAIC Dashboard** channel once the gaic.now Teams app is set up
-(below), otherwise Teams' home page.
+so it never needs an organization's admin.
+
+**Automatic Teams setup.** If the user's organization has no GAIC.now team yet,
+the popup continues to `/api/v1/auth/microsoft/teams-setup/`, which asks Microsoft
+separately for `Team.Create`, `Team.ReadBasic.All` and `Channel.ReadBasic.All`
+(consented once) and creates a private **GAIC.now** team with the GAIC Dashboard,
+GAIC Governance, GAIC Alerts and GAIC Reports channels (`apps/teams_bot/setup.py`),
+then opens GAIC Dashboard. If an organization requires an admin for this, only the
+setup step stops; the user is already signed in. Once the team exists, later
+sign-ins open GAIC Dashboard directly.
 
 **Azure setup:** App registrations → New registration (supported account types:
 any organizational directory) → add a **Web** redirect URI
 `http://localhost:8000/api/v1/auth/microsoft/callback/` (plus the production URL),
 create a client secret, and put the IDs in `.env` (`MICROSOFT_TENANT_ID=organizations`).
 API permissions (Microsoft Graph, delegated): `User.Read`, `email`, `openid`,
-`profile`, `offline_access`; no admin consent needed.
+`profile`, `offline_access`, plus `Team.Create`, `Team.ReadBasic.All`,
+`Channel.ReadBasic.All` for Teams setup; none needs admin consent by default.
+Do not add `Channel.Create` (admin consent required).
 
 ## Microsoft Teams app (`apps/teams_bot`)
 

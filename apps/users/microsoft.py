@@ -7,6 +7,10 @@ Flow (the frontend opens step 1 in a popup / new tab):
   2. Microsoft redirects back to GET /api/v1/auth/microsoft/callback/
      -> user is created or found, gaic JWTs are issued and posted to the
         frontend window (window.opener.postMessage), then this tab opens Teams.
+  3. Only when the organization has no GAIC.now team yet: the tab continues to
+     GET /api/v1/auth/microsoft/teams-setup/, which asks Microsoft for the
+     team-setup scopes separately (so login never depends on them), creates
+     the team with its channels (apps.teams_bot.setup) and opens GAIC Dashboard.
 
 The MSAL auth-code flow (state, nonce, PKCE verifier) is kept in the Django
 session between the two requests; both are top-level navigations on the
@@ -24,6 +28,7 @@ from django.urls import reverse
 from django.views.decorators.http import require_GET
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from apps.teams_bot import setup as teams_setup
 from apps.teams_bot.models import TeamsWorkspace
 
 from .models import User
@@ -32,6 +37,7 @@ from .serializers import UserSerializer
 logger = logging.getLogger(__name__)
 
 SESSION_KEY = "microsoft_auth_flow"
+TEAMS_SETUP_KEY = "microsoft_teams_setup"
 # openid/profile/offline_access are added by MSAL itself. Keep this to
 # low-risk scopes users can approve themselves, so sign-in never needs an
 # admin. Teams channels are created by the Teams app (apps.teams_bot), not here.
@@ -135,8 +141,67 @@ def microsoft_login(request):
 
 
 @require_GET
+def microsoft_teams_setup(request):
+    """
+    Second step after login, opened by the login popup when the organization
+    has no GAIC.now team yet: ask Microsoft for the team-setup scopes, then
+    microsoft_callback creates the team and opens it.
+    """
+    pending = request.session.get(TEAMS_SETUP_KEY)
+    if not pending or not settings.MICROSOFT_CLIENT_ID:
+        return HttpResponseRedirect("https://teams.microsoft.com/")
+
+    flow = _msal_app().initiate_auth_code_flow(
+        teams_setup.SCOPES, redirect_uri=_callback_url(request), login_hint=pending["login_hint"]
+    )
+    request.session[SESSION_KEY] = {"flow": flow, "frontend": "", "purpose": "teams_setup"}
+    return _keep_opener(HttpResponseRedirect(flow["auth_uri"]))
+
+
+def _teams_setup_callback(request, stored):
+    pending = request.session.pop(TEAMS_SETUP_KEY, None) or {}
+    fallback = teams_url(pending["tenant"]) if pending else "https://teams.microsoft.com/"
+
+    def failed(message):
+        context = {"message": message, "teams_url": fallback}
+        return _keep_opener(render(request, "teams_bot/setup_failed.html", context, status=400))
+
+    if not pending:
+        return failed("Teams setup session expired. Please sign in again.")
+
+    result = _msal_app().acquire_token_by_auth_code_flow(stored["flow"], request.GET.dict())
+    if "error" in result:
+        logger.warning(
+            "Teams setup consent failed: %s %s",
+            result.get("error"),
+            result.get("error_description", "")[:200],
+        )
+        return failed(
+            "gaic.now could not set up its team in Microsoft Teams. If your organization "
+            "requires it, ask your Microsoft 365 admin to approve gaic.now, then sign in again."
+        )
+
+    claims = result.get("id_token_claims") or {}
+    if (claims.get("oid"), claims.get("tid")) != (pending["oid"], pending["tenant"]):
+        return failed(
+            "Please finish Teams setup with the same Microsoft account you signed in with."
+        )
+
+    user = User.objects.filter(pk=pending["user"]).first()
+    team = teams_setup.ensure_gaic_team(result.get("access_token", ""), user, pending["tenant"])
+    if team["status"] == "failed":
+        return failed(
+            "gaic.now could not create its team in Microsoft Teams. Please try again later."
+        )
+    return _keep_opener(HttpResponseRedirect(team["web_url"] or fallback))
+
+
+@require_GET
 def microsoft_callback(request):
     stored = request.session.pop(SESSION_KEY, None)
+    if stored and stored.get("purpose") == "teams_setup":
+        return _teams_setup_callback(request, stored)
+
     frontend = stored["frontend"] if stored else ""
     context = {"frontend_url": frontend, "frontend_origin": _origin(frontend) if frontend else ""}
 
@@ -163,19 +228,30 @@ def microsoft_callback(request):
         context["payload"] = {"type": "MICROSOFT_LOGIN", "success": False, "error": str(exc)}
         return _keep_opener(render(request, "users/microsoft_callback.html", context, status=400))
 
-    # Set up by the gaic.now Teams app when it is added to a team (apps.teams_bot).
+    # The organization's GAIC.now team (apps.teams_bot). If it isn't set up yet,
+    # the popup continues to the Teams setup step, which creates it.
     workspace = TeamsWorkspace.objects.filter(tenant_id=claims["tid"]).first()
     ready = workspace is not None and workspace.status == TeamsWorkspace.Status.READY
+    open_in_teams = (ready and workspace.web_url) or teams_url(claims["tid"])
+    if ready:
+        context["teams_url"] = open_in_teams
+    else:
+        request.session[TEAMS_SETUP_KEY] = {
+            "user": str(user.pk),
+            "oid": claims["oid"],
+            "tenant": claims["tid"],
+            "login_hint": user.email,
+        }
+        context["teams_url"] = request.build_absolute_uri(reverse("microsoft-teams-setup"))
 
     refresh = RefreshToken.for_user(user)
-    context["teams_url"] = (ready and workspace.web_url) or teams_url(claims["tid"])
     context["payload"] = {
         "type": "MICROSOFT_LOGIN",
         "success": True,
         "tokens": {"access": str(refresh.access_token), "refresh": str(refresh)},
         "user": UserSerializer(user).data,
         "is_new_user": is_new_user,
-        "teams_url": context["teams_url"],
+        "teams_url": open_in_teams,
         "teams_team": {
             "status": workspace.status if workspace else "not_installed",
             "team_id": workspace.team_id if workspace else "",

@@ -1,0 +1,318 @@
+import json
+from unittest.mock import patch
+
+import pytest
+from django.test import Client
+
+from apps.teams_bot import setup
+from apps.teams_bot.models import TeamsWorkspace
+from apps.users.models import User
+
+TENANT = "11111111-2222-3333-4444-555555555555"
+OID = "aaaaaaaa-0000-0000-0000-000000000001"
+TEAM_ID = "aaaa1111-0000-0000-0000-000000000001"
+TEAM_URL = "https://teams.microsoft.com/l/team/19%3Aabc%40thread.tacv2/conversations?groupId=x"
+DASHBOARD_URL = "https://teams.microsoft.com/l/channel/19%3Adash%40thread.tacv2/GAIC%20Dashboard"
+FRONTEND = "http://localhost:5173"
+CHANNEL_NAMES = [name for name, _ in setup.CHANNELS]
+
+
+class FakeResponse:
+    def __init__(self, status_code, body=None, headers=None):
+        self.status_code = status_code
+        self._body = body or {}
+        self.headers = headers or {}
+        self.text = str(self._body)
+
+    def json(self):
+        return self._body
+
+
+def channel_list(names):
+    def channel(name):
+        url = DASHBOARD_URL if name == setup.DASHBOARD_CHANNEL else f"https://t/{name}"
+        return {"id": f"19:{name}@thread.tacv2", "displayName": name, "webUrl": url}
+
+    return FakeResponse(200, {"value": [channel(n) for n in names]})
+
+
+class FakeGraph:
+    """Routes (method, path prefix) to queued responses; the longest prefix wins."""
+
+    def __init__(self, routes):
+        self.routes = {
+            ("GET", f"/teams/{TEAM_ID}/channels"): [channel_list(["General", *CHANNEL_NAMES])],
+            **{key: list(responses) for key, responses in routes.items()},
+        }
+        self.calls = []
+
+    def __call__(self, method, path, token, **kwargs):
+        self.calls.append((method, path, kwargs.get("json")))
+        matches = [k for k in self.routes if k[0] == method and path.startswith(k[1])]
+        if not matches:
+            raise AssertionError(f"unexpected Graph call {method} {path}")
+        responses = self.routes[max(matches, key=lambda k: len(k[1]))]
+        return responses.pop(0) if len(responses) > 1 else responses[0]
+
+    def posted(self, path):
+        return [body for m, p, body in self.calls if m == "POST" and p == path]
+
+
+TEAM = FakeResponse(200, {"id": TEAM_ID, "displayName": "GAIC.now", "webUrl": TEAM_URL})
+NOT_FOUND = FakeResponse(404)
+NO_TEAMS = FakeResponse(200, {"value": []})
+CREATED = FakeResponse(202, headers={"Content-Location": f"/teams('{TEAM_ID}')"})
+
+
+@pytest.fixture
+def user(db):
+    return User.objects.create_user("priya@contoso.com", email="priya@contoso.com")
+
+
+@pytest.fixture(autouse=True)
+def no_sleep():
+    with patch("apps.teams_bot.setup.time.sleep"):
+        yield
+
+
+def run(graph, user):
+    with patch("apps.teams_bot.setup._graph", graph):
+        return setup.ensure_gaic_team("token", user, TENANT)
+
+
+# --- creating / finding the team ------------------------------------------------------
+
+
+def test_creates_team_with_gaic_channels_and_opens_dashboard(user):
+    graph = FakeGraph(
+        {
+            ("GET", "/me/joinedTeams"): [NO_TEAMS],
+            ("POST", "/teams"): [CREATED],
+            ("GET", f"/teams/{TEAM_ID}"): [NOT_FOUND, NOT_FOUND, TEAM],
+        }
+    )
+    result = run(graph, user)
+
+    assert result == {
+        "status": "ready",
+        "team_id": TEAM_ID,
+        "team_name": "GAIC.now",
+        "web_url": DASHBOARD_URL,
+    }
+    (body,) = graph.posted("/teams")
+    assert body["displayName"] == "GAIC.now" and body["visibility"] == "private"
+    assert body["template@odata.bind"].endswith("teamsTemplates('standard')")
+    assert [c["displayName"] for c in body["channels"]] == CHANNEL_NAMES
+    ws = TeamsWorkspace.objects.get(tenant_id=TENANT)
+    assert ws.status == "ready" and ws.created_by == user and ws.web_url == DASHBOARD_URL
+
+
+def test_never_creates_channels_separately(user):
+    # Channel.Create needs an admin; channels only come with the team itself.
+    graph = FakeGraph(
+        {
+            ("GET", "/me/joinedTeams"): [NO_TEAMS],
+            ("POST", "/teams"): [CREATED],
+            ("GET", f"/teams/{TEAM_ID}"): [TEAM],
+        }
+    )
+    run(graph, user)
+    assert [p for m, p, _ in graph.calls if m == "POST"] == ["/teams"]
+    assert set(setup.SCOPES) == {"Team.Create", "Team.ReadBasic.All", "Channel.ReadBasic.All"}
+
+
+def test_team_without_dashboard_channel_opens_the_team(user):
+    TeamsWorkspace.objects.create(tenant_id=TENANT, team_id=TEAM_ID, status="ready")
+    graph = FakeGraph(
+        {
+            ("GET", f"/teams/{TEAM_ID}"): [TEAM],
+            ("GET", f"/teams/{TEAM_ID}/channels"): [channel_list(["General"])],
+        }
+    )
+    assert run(graph, user)["web_url"] == TEAM_URL
+
+
+def test_team_still_provisioning_after_wait(user):
+    graph = FakeGraph(
+        {
+            ("GET", "/me/joinedTeams"): [NO_TEAMS],
+            ("POST", "/teams"): [CREATED],
+            ("GET", f"/teams/{TEAM_ID}"): [NOT_FOUND],
+        }
+    )
+    result = run(graph, user)
+
+    assert result["status"] == "provisioning" and result["web_url"] == ""
+    reads = [p for m, p, _ in graph.calls if m == "GET" and p.startswith(f"/teams/{TEAM_ID}?")]
+    assert len(reads) == setup.POLL_ATTEMPTS
+
+
+def test_next_sign_in_picks_up_provisioned_team_without_creating_again(user):
+    TeamsWorkspace.objects.create(tenant_id=TENANT, team_id=TEAM_ID, status="provisioning")
+    graph = FakeGraph({("GET", f"/teams/{TEAM_ID}"): [TEAM]})
+
+    assert run(graph, user)["status"] == "ready"
+    assert graph.posted("/teams") == []
+
+
+def test_existing_joined_team_is_adopted_not_duplicated(user):
+    joined = FakeResponse(200, {"value": [{"id": TEAM_ID, "displayName": "gaic.now"}]})
+    graph = FakeGraph({("GET", "/me/joinedTeams"): [joined], ("GET", f"/teams/{TEAM_ID}"): [TEAM]})
+
+    result = run(graph, user)
+    assert result["status"] == "ready" and result["team_id"] == TEAM_ID
+    assert graph.posted("/teams") == []
+
+
+def test_colleague_outside_the_team_gets_not_member(user):
+    TeamsWorkspace.objects.create(
+        tenant_id=TENANT, team_id=TEAM_ID, status="ready", web_url=DASHBOARD_URL
+    )
+    graph = FakeGraph({("GET", f"/teams/{TEAM_ID}"): [NOT_FOUND]})
+
+    assert run(graph, user)["status"] == "not_member"
+    assert graph.posted("/teams") == []
+
+
+def test_deleted_team_is_created_again(user):
+    TeamsWorkspace.objects.create(tenant_id=TENANT, team_id="deleted-team", status="removed")
+    graph = FakeGraph(
+        {
+            ("GET", "/teams/deleted-team"): [NOT_FOUND],
+            ("GET", "/me/joinedTeams"): [NO_TEAMS],
+            ("POST", "/teams"): [CREATED],
+            ("GET", f"/teams/{TEAM_ID}"): [TEAM],
+        }
+    )
+    assert run(graph, user)["status"] == "ready"
+    assert TeamsWorkspace.objects.get(tenant_id=TENANT).team_id == TEAM_ID
+
+
+def test_missing_permission_fails_without_raising(user):
+    graph = FakeGraph(
+        {
+            ("GET", "/me/joinedTeams"): [NO_TEAMS],
+            ("POST", "/teams"): [FakeResponse(403, {"error": {"code": "Forbidden"}})],
+        }
+    )
+    assert run(graph, user)["status"] == "failed"
+    assert "403" in TeamsWorkspace.objects.get(tenant_id=TENANT).error
+
+
+def test_network_error_never_raises(user):
+    def boom(*args, **kwargs):
+        raise ConnectionError("graph down")
+
+    assert run(boom, user)["status"] == "failed"
+
+
+# --- the Teams setup step after Microsoft login -------------------------------------------
+
+CLAIMS = {"oid": OID, "tid": TENANT, "preferred_username": "priya@contoso.com", "name": "Priya S"}
+
+
+@pytest.fixture(autouse=True)
+def ms_settings(settings):
+    settings.MICROSOFT_CLIENT_ID = "test-client"
+    settings.CORS_ALLOWED_ORIGINS = [FRONTEND]
+
+
+@pytest.fixture
+def msal_app():
+    with patch("apps.users.microsoft._msal_app") as factory:
+        app = factory.return_value
+        app.initiate_auth_code_flow.return_value = {
+            "auth_uri": "https://login.microsoftonline.com/organizations/oauth2/v2.0/authorize?x=1",
+            "state": "abc",
+        }
+        app.acquire_token_by_auth_code_flow.return_value = {"id_token_claims": CLAIMS}
+        yield app
+
+
+@pytest.fixture
+def ensure():
+    with patch("apps.teams_bot.setup.ensure_gaic_team") as ensure:
+        ensure.return_value = {
+            "status": "ready",
+            "team_id": TEAM_ID,
+            "team_name": "GAIC.now",
+            "web_url": DASHBOARD_URL,
+        }
+        yield ensure
+
+
+def sign_in(client):
+    client.get("/api/v1/auth/microsoft/login/", {"redirect_uri": FRONTEND})
+    return client.get("/api/v1/auth/microsoft/callback/", {"code": "c", "state": "abc"})
+
+
+def popup_target(response):
+    return json.loads(json.dumps(response.context["teams_url"]))
+
+
+def test_without_a_team_the_popup_continues_to_teams_setup(msal_app, db):
+    client = Client()
+    res = sign_in(client)
+    assert popup_target(res) == "http://testserver/api/v1/auth/microsoft/teams-setup/"
+
+    setup_res = client.get("/api/v1/auth/microsoft/teams-setup/")
+    assert setup_res.status_code == 302
+    assert setup_res["Location"].startswith("https://login.microsoftonline.com/")
+    scopes = msal_app.initiate_auth_code_flow.call_args.args[0]
+    assert scopes == setup.SCOPES
+    assert msal_app.initiate_auth_code_flow.call_args.kwargs["login_hint"] == "priya@contoso.com"
+
+
+def test_teams_setup_creates_team_and_opens_dashboard(msal_app, ensure, db):
+    client = Client()
+    sign_in(client)
+    client.get("/api/v1/auth/microsoft/teams-setup/")
+    msal_app.acquire_token_by_auth_code_flow.return_value = {
+        "id_token_claims": CLAIMS,
+        "access_token": "graph-token",
+    }
+    res = client.get("/api/v1/auth/microsoft/callback/", {"code": "c2", "state": "abc"})
+
+    assert res.status_code == 302 and res["Location"] == DASHBOARD_URL
+    token, user, tenant = ensure.call_args.args
+    assert token == "graph-token" and tenant == TENANT and user.ms_oid == OID
+    assert res["Cross-Origin-Opener-Policy"] == "unsafe-none"
+
+
+def test_teams_setup_refused_shows_message_but_user_stays_signed_in(msal_app, ensure, db):
+    client = Client()
+    sign_in(client)
+    client.get("/api/v1/auth/microsoft/teams-setup/")
+    msal_app.acquire_token_by_auth_code_flow.return_value = {"error": "consent_required"}
+    res = client.get("/api/v1/auth/microsoft/callback/", {"error": "consent_required"})
+
+    assert res.status_code == 400
+    assert "admin" in res.context["message"]
+    assert res.context["teams_url"] == f"https://teams.microsoft.com/?tenantId={TENANT}"
+    ensure.assert_not_called()
+
+
+def test_teams_setup_with_another_account_is_refused(msal_app, ensure, db):
+    client = Client()
+    sign_in(client)
+    client.get("/api/v1/auth/microsoft/teams-setup/")
+    msal_app.acquire_token_by_auth_code_flow.return_value = {
+        "id_token_claims": {**CLAIMS, "oid": "someone-else"},
+        "access_token": "graph-token",
+    }
+    res = client.get("/api/v1/auth/microsoft/callback/", {"code": "c2", "state": "abc"})
+    assert res.status_code == 400
+    ensure.assert_not_called()
+
+
+def test_teams_setup_without_a_signed_in_user_goes_to_teams(db):
+    res = Client().get("/api/v1/auth/microsoft/teams-setup/")
+    assert res.status_code == 302 and res["Location"] == "https://teams.microsoft.com/"
+
+
+def test_with_a_ready_team_the_popup_opens_it_directly(msal_app, db):
+    TeamsWorkspace.objects.create(
+        tenant_id=TENANT, team_id=TEAM_ID, status="ready", web_url=DASHBOARD_URL
+    )
+    res = sign_in(Client())
+    assert popup_target(res) == DASHBOARD_URL

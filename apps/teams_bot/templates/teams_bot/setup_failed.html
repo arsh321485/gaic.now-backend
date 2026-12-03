@@ -1,0 +1,22 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>gaic.now - Microsoft Teams setup</title>
+  <style>
+    body { font-family: system-ui, sans-serif; text-align: center; margin-top: 15vh; color: #222; padding: 0 16px; }
+    p { max-width: 520px; margin: 12px auto; }
+  </style>
+</head>
+<body>
+  <h2>You're signed in to gaic.now</h2>
+  <p>{{ message }}</p>
+  <p><a href="{{ teams_url }}">Open Microsoft Teams</a></p>
+  {{ teams_url|json_script:"teams-url" }}
+  <script>
+    setTimeout(function () {
+      window.location.replace(JSON.parse(document.getElementById("teams-url").textContent));
+    }, 8000);
+  </script>
+</body>
+</html>

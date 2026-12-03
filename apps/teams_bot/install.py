@@ -129,6 +129,8 @@ def handle_install(activity):
         return  # Personal (1:1) install: nothing to provision.
 
     workspace = _workspace(tenant_id)
+    # Welcome only on a fresh install, not when Teams redelivers the same event.
+    first_install = not (workspace.bot_installed and workspace.team_id == group_id)
     installer = (activity.get("from") or {}).get("aadObjectId")
     if installer and not workspace.created_by_id:
         workspace.created_by = User.objects.filter(ms_oid=installer, ms_tenant_id=tenant_id).first()
@@ -139,13 +141,13 @@ def handle_install(activity):
     workspace.save()
 
     try:
-        channels, created = ensure_channels(tenant_id, group_id)
+        channels, _ = ensure_channels(tenant_id, group_id)
         dashboard = channels.get(DASHBOARD_CHANNEL.lower())
+        workspace.bot_installed = True
         if dashboard:
             workspace.dashboard_channel_id = dashboard.get("id", "")
             workspace.web_url = dashboard.get("webUrl", "")
-            # Only on a fresh setup, so redelivered install events don't repeat it.
-            if DASHBOARD_CHANNEL in created:
+            if first_install:
                 bot_api.post_to_channel(
                     activity["serviceUrl"],
                     tenant_id,
@@ -163,5 +165,5 @@ def handle_install(activity):
 def handle_uninstall(activity):
     group_id = _team(activity).get("aadGroupId")
     TeamsWorkspace.objects.filter(tenant_id=_tenant_id(activity), team_id=group_id).update(
-        status=TeamsWorkspace.Status.REMOVED
+        status=TeamsWorkspace.Status.REMOVED, bot_installed=False
     )
