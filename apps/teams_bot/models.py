@@ -1,3 +1,5 @@
+from urllib.parse import quote, urlencode
+
 from django.conf import settings
 from django.db import models
 
@@ -37,3 +39,15 @@ class TeamsWorkspace(models.Model):
 
     def __str__(self):
         return f"{self.team_name or 'GAIC.now'} ({self.tenant_id}, {self.status})"
+
+    def teams_link(self):
+        """
+        Link that opens GAIC Dashboard in the Teams tab. Built in Microsoft's
+        documented deep-link format on teams.microsoft.com: Graph's own webUrl
+        (teams.cloud.microsoft) loses the channel and lands on the last Chat.
+        """
+        if not (self.team_id and self.dashboard_channel_id):
+            return self.web_url
+        query = urlencode({"groupId": self.team_id, "tenantId": self.tenant_id})
+        channel = quote(self.dashboard_channel_id, safe="")
+        return f"https://teams.microsoft.com/l/channel/{channel}/{quote('GAIC Dashboard')}?{query}"

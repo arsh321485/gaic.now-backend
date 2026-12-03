@@ -193,7 +193,9 @@ def _teams_setup_callback(request, stored):
         return failed(
             "gaic.now could not create its team in Microsoft Teams. Please try again later."
         )
-    return _keep_opener(HttpResponseRedirect(team["web_url"] or fallback))
+    workspace = TeamsWorkspace.objects.filter(tenant_id=pending["tenant"]).first()
+    link = (workspace and workspace.teams_link()) or team["web_url"] or fallback
+    return _keep_opener(HttpResponseRedirect(link))
 
 
 @require_GET
@@ -232,7 +234,7 @@ def microsoft_callback(request):
     # the popup continues to the Teams setup step, which creates it.
     workspace = TeamsWorkspace.objects.filter(tenant_id=claims["tid"]).first()
     ready = workspace is not None and workspace.status == TeamsWorkspace.Status.READY
-    open_in_teams = (ready and workspace.web_url) or teams_url(claims["tid"])
+    open_in_teams = (ready and workspace.teams_link()) or teams_url(claims["tid"])
     if ready:
         context["teams_url"] = open_in_teams
     else:

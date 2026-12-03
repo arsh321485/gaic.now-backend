@@ -332,3 +332,17 @@ def test_with_a_ready_team_the_popup_opens_it_directly(msal_app, db):
     )
     res = sign_in(Client())
     assert popup_target(res) == DASHBOARD_URL
+
+
+def test_teams_link_opens_dashboard_in_documented_format(db):
+    ws = TeamsWorkspace(
+        tenant_id=TENANT,
+        team_id=TEAM_ID,
+        dashboard_channel_id="19:dash@thread.tacv2",
+        web_url="https://teams.cloud.microsoft/l/channel/x/GAIC%20Dashboard",
+    )
+    assert ws.teams_link() == (
+        "https://teams.microsoft.com/l/channel/19%3Adash%40thread.tacv2/GAIC%20Dashboard"
+        f"?groupId={TEAM_ID}&tenantId={TENANT}"
+    )
+    assert TeamsWorkspace(tenant_id=TENANT, web_url=TEAM_URL).teams_link() == TEAM_URL
