@@ -36,6 +36,8 @@ TIMEOUT = 10
 # Total wait for a new team to become readable: POLL_ATTEMPTS * POLL_INTERVAL seconds.
 POLL_ATTEMPTS = 8
 POLL_INTERVAL = 3
+# Looks for the GAIC Dashboard channel once the team is readable.
+CHANNEL_ATTEMPTS = 5
 
 
 def _graph(method, path, token, **kwargs):
@@ -64,12 +66,17 @@ def _read_team(token, team_id):
 
 
 def _dashboard_channel(token, team_id):
-    resp = _graph("GET", f"/teams/{team_id}/channels?$select=id,displayName,webUrl", token)
-    if resp.status_code != 200:
-        return None
-    for channel in resp.json().get("value", []):
-        if (channel.get("displayName") or "").lower() == DASHBOARD_CHANNEL.lower():
-            return channel
+    # A just-created team lists its channels a few seconds after the team
+    # itself becomes readable, so look a few times before giving up.
+    for attempt in range(CHANNEL_ATTEMPTS):
+        if attempt:
+            time.sleep(POLL_INTERVAL)
+        resp = _graph("GET", f"/teams/{team_id}/channels?$select=id,displayName,webUrl", token)
+        if resp.status_code != 200:
+            continue
+        for channel in resp.json().get("value", []):
+            if (channel.get("displayName") or "").lower() == DASHBOARD_CHANNEL.lower():
+                return channel
     return None
 
 

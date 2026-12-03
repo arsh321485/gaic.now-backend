@@ -121,6 +121,22 @@ def test_never_creates_channels_separately(user):
     assert set(setup.SCOPES) == {"Team.Create", "Team.ReadBasic.All", "Channel.ReadBasic.All"}
 
 
+def test_waits_for_dashboard_channel_of_a_new_team(user):
+    graph = FakeGraph(
+        {
+            ("GET", "/me/joinedTeams"): [NO_TEAMS],
+            ("POST", "/teams"): [CREATED],
+            ("GET", f"/teams/{TEAM_ID}"): [TEAM],
+            ("GET", f"/teams/{TEAM_ID}/channels"): [
+                channel_list(["General"]),
+                channel_list(["General"]),
+                channel_list(["General", *CHANNEL_NAMES]),
+            ],
+        }
+    )
+    assert run(graph, user)["web_url"] == DASHBOARD_URL
+
+
 def test_team_without_dashboard_channel_opens_the_team(user):
     TeamsWorkspace.objects.create(tenant_id=TENANT, team_id=TEAM_ID, status="ready")
     graph = FakeGraph(
