@@ -23,6 +23,8 @@ class TeamsWorkspace(models.Model):
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.CREATING)
     # Whether the gaic.now Teams app (bot) is currently added to the team.
     bot_installed = models.BooleanField(default=False)
+    # Answers from the onboarding cards (regions, plan, organisation, ...).
+    onboarding = models.JSONField(default=dict, blank=True)
     error = models.TextField(blank=True, default="")
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL

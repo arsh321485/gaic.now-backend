@@ -3,17 +3,17 @@ What happens when the gaic.now Teams app is added to (or removed from) a team.
 
 Adding the app to a team grants its RSC permissions for that team only, so
 the team's owner approves it themselves; no tenant admin is needed. With
-them we create the GAIC channels and post a welcome card to GAIC Dashboard.
+them we make sure the GAIC Dashboard channel exists and post the onboarding
+card (apps.teams_bot.onboarding) there.
 """
 
 import logging
 
-from django.conf import settings
 from django.db import IntegrityError
 
 from apps.users.models import User
 
-from . import bot_api
+from . import bot_api, onboarding
 from .models import TeamsWorkspace
 
 logger = logging.getLogger(__name__)
@@ -21,9 +21,6 @@ logger = logging.getLogger(__name__)
 DASHBOARD_CHANNEL = "GAIC Dashboard"
 CHANNELS = [
     (DASHBOARD_CHANNEL, "GAIC.now dashboard for your AI compliance status."),
-    ("GAIC Governance", "AI governance obligations and policies."),
-    ("GAIC Alerts", "New and upcoming AI regulation alerts and deadlines."),
-    ("GAIC Reports", "GAIC.now compliance reports."),
 ]
 
 
@@ -89,39 +86,6 @@ def ensure_channels(tenant_id, group_id):
     return channels, created
 
 
-def welcome_card():
-    return {
-        "type": "AdaptiveCard",
-        "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
-        "version": "1.4",
-        "body": [
-            {
-                "type": "TextBlock",
-                "text": "gaic.now is set up",
-                "weight": "Bolder",
-                "size": "Large",
-            },
-            {
-                "type": "TextBlock",
-                "wrap": True,
-                "text": "AI governance updates for your organization will arrive here.",
-            },
-            {
-                "type": "FactSet",
-                "facts": [
-                    {"title": "GAIC Dashboard", "value": "Your compliance status"},
-                    {"title": "GAIC Governance", "value": "Obligations and policies"},
-                    {"title": "GAIC Alerts", "value": "New rules and deadlines"},
-                    {"title": "GAIC Reports", "value": "Compliance reports"},
-                ],
-            },
-        ],
-        "actions": [
-            {"type": "Action.OpenUrl", "title": "Open gaic.now", "url": settings.FRONTEND_URL}
-        ],
-    }
-
-
 def handle_install(activity):
     tenant_id, team = _tenant_id(activity), _team(activity)
     group_id = team.get("aadGroupId")
@@ -129,7 +93,7 @@ def handle_install(activity):
         return  # Personal (1:1) install: nothing to provision.
 
     workspace = _workspace(tenant_id)
-    # Welcome only on a fresh install, not when Teams redelivers the same event.
+    # Onboarding only on a fresh install, not when Teams redelivers the same event.
     first_install = not (workspace.bot_installed and workspace.team_id == group_id)
     installer = (activity.get("from") or {}).get("aadObjectId")
     if installer and not workspace.created_by_id:
@@ -152,7 +116,7 @@ def handle_install(activity):
                     activity["serviceUrl"],
                     tenant_id,
                     workspace.dashboard_channel_id,
-                    bot_api.card_activity(welcome_card()),
+                    bot_api.card_activity(onboarding.first_card()),
                 )
         workspace.status = TeamsWorkspace.Status.READY
     except Exception as exc:

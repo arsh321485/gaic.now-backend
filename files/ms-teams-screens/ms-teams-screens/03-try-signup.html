@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>3 · Try gaic.now as your team would</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700;800&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="screen.css">
+</head>
+<body>
+<header class="hop">
+  <a class="brand" href="index.html">Teams screens</a>
+  <nav>
+    <a href="01-permissions.html">1 Permissions</a>
+    <a href="02-regions-plan.html">2 Regions</a>
+    <a href="03-try-signup.html" aria-current="page">3 Sign-up</a>
+    <a href="04-teams-consent.html">4 Consent</a>
+    <a href="05-installed-card.html">5 Installed card</a>
+  </nav>
+</header>
+<main class="stage">
+  <div class="sheet">
+    <header>
+      <h1>Try <span class="gn">g<span class="gai">ai</span>c.now</span> as your team would</h1>
+      <p>This prototype runs the real <span class="gn">g<span class="gai">ai</span>c.now</span> engine in the browser. Sign up, then press buttons in a simulated Microsoft Teams workspace. Nothing is sent anywhere.</p>
+    </header>
+    <div class="body">
+      <div class="q">
+        <h2><span class="n">1</span>Where does your team chat?</h2>
+        <div class="opts" id="plats">
+          <button type="button" class="opt" data-plat="slack" aria-pressed="false"><b># Slack</b><small>Channels, a direct message and pop-up forms</small></button>
+          <button type="button" class="opt" data-plat="teams" aria-pressed="true"><b>👥 Microsoft Teams</b><small>A personal chat, team channels and cards with forms</small></button>
+          <button type="button" class="opt" data-plat="gchat" aria-pressed="false"><b>💬 Google Chat</b><small>Google Workspace: a direct message, spaces and cards with forms</small></button>
+        </div>
+      </div>
+      <div class="q">
+        <h2><span class="n">2</span>Pick a plan</h2>
+        <div class="opts two" id="plans">
+          <button type="button" class="opt" data-plan="free" aria-pressed="true"><span class="price">Free</span><b>Your AI policy</b><small>Two short forms, then a complete AI governance policy for your regions, aligned to ISO/IEC 42001.</small></button>
+          <button type="button" class="opt" data-plan="pro" aria-pressed="false"><span class="price">Pro · 14-day trial</span><b>Everything</b><small>AI system register, every law in every region, evidence, reviews, alerts, reports and ISO 42001 readiness.</small></button>
+        </div>
+      </div>
+      <div class="q">
+        <h2><span class="n">3</span>Where do you build, sell or use AI?</h2>
+        <div class="pchips" id="regions">
+          <button type="button">🇸🇦 Saudi Arabia</button>
+          <button type="button">🇦🇪 United Arab Emirates</button>
+          <button type="button">🇪🇺 European Union</button>
+          <button type="button">🇬🇧 United Kingdom</button>
+          <button type="button">🇺🇸 United States</button>
+          <button type="button">🇨🇦 Canada</button>
+          <button type="button">🇧🇷 Brazil</button>
+          <button type="button" aria-pressed="true">🇨🇳 China</button>
+          <button type="button">🇸🇬 Singapore</button>
+          <button type="button">🇮🇳 India</button>
+          <button type="button">🇯🇵 Japan</button>
+          <button type="button">🇰🇷 South Korea</button>
+        </div>
+        <p class="hint">Pick more than one to see multi-region operation: a lead per region, a report per region and an alerts channel per region.</p>
+      </div>
+      <div class="q">
+        <h2><span class="n">4</span>Organisation name</h2>
+        <input class="inp" id="org" value="Northwind Group" maxlength="60" aria-label="Organisation name">
+      </div>
+      <label class="check"><input type="checkbox"><span>I agree to the terms and privacy notice. <span class="gn">g<span class="gai">ai</span>c.now</span> stores only your choices, user ids and the answers you give it. It never reads your messages.</span></label>
+      <a class="go" id="go" href="04-teams-consent.html">Add to Microsoft Teams →</a>
+    </div>
+  </div>
+</main>
+<script>
+const names = { slack: 'Slack', teams: 'Microsoft Teams', gchat: 'Google Chat' };
+function press(group, attr) {
+  document.getElementById(group).addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    group === 'regions'
+      ? b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') === 'true' ? 'false' : 'true')
+      : document.querySelectorAll('#' + group + ' button').forEach((x) => x.setAttribute('aria-pressed', x === b ? 'true' : 'false'));
+    if (attr === 'plat') document.getElementById('go').textContent = 'Add to ' + names[b.dataset.plat] + ' →';
+  });
+}
+press('plats', 'plat');
+press('plans');
+press('regions');
+</script>
+</body>
+</html>

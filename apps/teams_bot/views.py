@@ -6,15 +6,22 @@ from django.http import HttpResponse, JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 
-from . import bot_api, install
+from . import bot_api, install, onboarding
 from .auth import BotAuthError, verify_request
 
 logger = logging.getLogger(__name__)
 
 HELP_TEXT = (
-    "Hi! I'm gaic.now. I post AI governance updates in the GAIC channels of this team. "
+    "Hi! I'm gaic.now. I post AI governance updates in GAIC Dashboard. "
+    'Send "setup" to start the gaic.now setup again. '
     f"Open the full dashboard at {settings.FRONTEND_URL}"
 )
+
+
+def _wants_setup(activity):
+    # In channels the text includes the <at>gaic.now</at> mention; only the words matter.
+    words = (activity.get("text") or "").lower().replace("</at>", " ").split()
+    return "setup" in words or "start" in words
 
 
 @csrf_exempt
@@ -40,11 +47,18 @@ def bot_messages(request):
         activity.get("serviceUrl"),
     )
     try:
+        if kind == "invoke" and activity.get("name") == "adaptiveCard/action":
+            # A button on an onboarding card: the response body replaces the card.
+            return JsonResponse(onboarding.handle_action(activity))
         if kind in ("conversationUpdate", "installationUpdate"):
             if install.bot_added(activity):
                 install.handle_install(activity)
             elif install.bot_removed(activity):
                 install.handle_uninstall(activity)
+        elif kind == "message" and _wants_setup(activity):
+            bot_api.reply(
+                activity["serviceUrl"], activity, bot_api.card_activity(onboarding.first_card())
+            )
         elif kind == "message":
             bot_api.reply(activity["serviceUrl"], activity, {"type": "message", "text": HELP_TEXT})
     except Exception:

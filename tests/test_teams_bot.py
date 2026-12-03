@@ -109,14 +109,14 @@ def run_install(graph, activity=None):
 # --- installing the app into a team ---------------------------------------------------
 
 
-def test_install_creates_gaic_channels_and_welcomes_in_dashboard(trusted, connector, db):
+def test_install_creates_dashboard_and_posts_onboarding_card(trusted, connector, db):
     installer = User.objects.create_user(
         "priya@contoso.com", email="priya@contoso.com", ms_oid=INSTALLER, ms_tenant_id=TENANT
     )
     graph = FakeGraph()
     assert run_install(graph).status_code == 200
 
-    assert graph.created == ["GAIC Dashboard", "GAIC Governance", "GAIC Alerts", "GAIC Reports"]
+    assert graph.created == ["GAIC Dashboard"]
     ws = TeamsWorkspace.objects.get(tenant_id=TENANT)
     assert ws.status == "ready" and ws.team_id == GROUP and ws.team_name == "GAIC.now"
     assert ws.dashboard_channel_id == DASHBOARD_ID and ws.web_url == DASHBOARD_URL
@@ -126,13 +126,13 @@ def test_install_creates_gaic_channels_and_welcomes_in_dashboard(trusted, connec
     assert (service_url, tenant_id, channel_id) == (SERVICE, TENANT, DASHBOARD_ID)
     card = activity["attachments"][0]
     assert card["contentType"] == "application/vnd.microsoft.card.adaptive"
-    assert card["content"]["body"][0]["text"] == "gaic.now is set up"
+    assert card["content"]["body"][1]["text"] == "What gaic.now will be able to do"
 
 
 def test_installation_update_event_is_handled_too(trusted, connector, db):
     graph = FakeGraph()
     run_install(graph, install_activity("installationUpdate"))
-    assert len(graph.created) == 4
+    assert graph.created == ["GAIC Dashboard"]
     assert TeamsWorkspace.objects.get(tenant_id=TENANT).status == "ready"
 
 
@@ -163,10 +163,11 @@ def test_bot_added_to_team_made_by_teams_setup_welcomes_once(trusted, connector,
     assert TeamsWorkspace.objects.get(tenant_id=TENANT).bot_installed is True
 
 
-def test_only_missing_channels_are_created(trusted, connector, db):
-    graph = FakeGraph(existing=["General", "GAIC Dashboard", "gaic alerts"])
+def test_existing_dashboard_is_reused_and_other_channels_left_alone(trusted, connector, db):
+    graph = FakeGraph(existing=["General", "gaic dashboard", "GAIC Alerts"])
     run_install(graph)
-    assert graph.created == ["GAIC Governance", "GAIC Reports"]
+    assert graph.created == []
+    assert install.CHANNELS == [(install.DASHBOARD_CHANNEL, install.CHANNELS[0][1])]
     connector.post.assert_called_once()
 
 

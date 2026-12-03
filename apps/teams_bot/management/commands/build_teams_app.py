@@ -22,7 +22,7 @@ ASSETS = Path(__file__).resolve().parents[2] / "teams_app"
 
 # Granted per team by its owner when the app is added to a team (no admin).
 RSC_PERMISSIONS = [
-    "Channel.Create.Group",  # create the GAIC channels
+    "Channel.Create.Group",  # create the GAIC Dashboard channel
     "ChannelSettings.Read.Group",  # list channels, find GAIC Dashboard
     "TeamSettings.Read.Group",  # team name
     "TeamMember.Read.Group",  # pick compliance team members (later)
@@ -53,8 +53,8 @@ def manifest(version):
             "short": "AI governance and compliance updates in your team channels.",
             "full": (
                 "gaic.now tracks AI regulations and their obligations for your organization. "
-                "Add it to a team and it creates the GAIC Dashboard, GAIC Governance, "
-                "GAIC Alerts and GAIC Reports channels and posts compliance updates there. "
+                "Add it to a team and it creates the GAIC Dashboard channel, walks you "
+                "through setup there and posts compliance updates. "
                 "It only reads messages sent to gaic.now or actions on its own cards."
             ),
         },

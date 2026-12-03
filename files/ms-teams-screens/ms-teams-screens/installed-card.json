@@ -1,0 +1,22 @@
+{
+  "type": "AdaptiveCard",
+  "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+  "version": "1.5",
+  "msteams": { "width": "Full" },
+  "body": [
+    {
+      "type": "Image",
+      "url": "{{PUBLIC_URL}}/cards/gaic-installed.png",
+      "altText": "gaic.now is installed. Hi Dana Okafor! Answer two short forms and gaic.now writes a complete AI governance policy for your organisation in China, aligned to ISO/IEC 42001. Free plan: your AI policy.",
+      "size": "Stretch"
+    },
+    {
+      "type": "ActionSet",
+      "spacing": "Small",
+      "actions": [
+        { "type": "Action.Submit", "title": "🚀 Start", "style": "positive", "data": { "gaicCmd": "setup" } },
+        { "type": "Action.Submit", "title": "⏩ Use defaults", "data": { "gaicCmd": "setup finish" } }
+      ]
+    }
+  ]
+}

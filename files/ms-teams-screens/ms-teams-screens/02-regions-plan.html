@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>2 · Where do you build, sell or use AI?</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="screen.css">
+</head>
+<body class="dim">
+<header class="hop">
+  <a class="brand" href="index.html">Teams screens</a>
+  <nav>
+    <a href="01-permissions.html">1 Permissions</a>
+    <a href="02-regions-plan.html" aria-current="page">2 Regions</a>
+    <a href="03-try-signup.html">3 Sign-up</a>
+    <a href="04-teams-consent.html">4 Consent</a>
+    <a href="05-installed-card.html">5 Installed card</a>
+  </nav>
+</header>
+<main class="stage">
+  <div class="sbox" role="dialog" aria-labelledby="t">
+    <a class="sclose" href="index.html" aria-label="Close">
+      <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </a>
+    <div class="sdots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></div>
+    <h2 id="t">Where do you build, sell or use AI?</h2>
+    <p class="sp"><span class="gn">g<span class="gai">ai</span>c.now</span> tracks the laws for every region you pick. You can change this later.</p>
+    <div class="chips" id="regions">
+      <button type="button" data-k="sa"><b>KSA</b> Saudi Arabia</button>
+      <button type="button" data-k="ae"><b>UAE</b> United Arab Emirates</button>
+      <button type="button" data-k="eu"><b>EU</b> European Union</button>
+      <button type="button" data-k="uk"><b>UK</b> United Kingdom</button>
+      <button type="button" data-k="us"><b>US</b> United States</button>
+      <button type="button" data-k="ca"><b>CAN</b> Canada</button>
+      <button type="button" data-k="br"><b>BR</b> Brazil</button>
+      <button type="button" data-k="cn" aria-pressed="true"><b>CN</b> China</button>
+      <button type="button" data-k="sg"><b>SG</b> Singapore</button>
+      <button type="button" data-k="in"><b>IN</b> India</button>
+      <button type="button" data-k="jp"><b>JP</b> Japan</button>
+      <button type="button" data-k="kr"><b>KR</b> South Korea</button>
+      <button type="button" data-k="global"><b>GLOBAL</b> Global</button>
+    </div>
+    <div class="flab" id="planL">Plan</div>
+    <div class="suplans" role="group" aria-labelledby="planL">
+      <button type="button" data-plan="free" aria-pressed="true"><b>Free</b><small>Your AI policy</small></button>
+      <button type="button" data-plan="pro" aria-pressed="false"><b>Pro trial</b><small>Everything, free for 14 days</small></button>
+    </div>
+    <label class="flab" for="email">Work email <span>(optional, for your setup receipt)</span></label>
+    <input type="email" id="email" autocomplete="email" placeholder="you@company.com">
+    <label class="agree"><input type="checkbox" id="agree"><span>I agree to the <a href="02-regions-plan.html">terms</a> and <a href="02-regions-plan.html">privacy notice</a>, and I understand <span class="gn">g<span class="gai">ai</span>c.now</span> is not legal advice.</span></label>
+    <div class="snav">
+      <a class="ghost" href="01-permissions.html">← Back</a>
+      <a class="btn" href="03-try-signup.html">Continue to Microsoft Teams</a>
+    </div>
+    <p class="snote">Your organisation only lets admins add apps? <a href="03-try-signup.html">Get a ready-made request for them.</a></p>
+  </div>
+</main>
+<script>
+document.getElementById('regions').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') === 'true' ? 'false' : 'true');
+});
+document.querySelector('.suplans').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  document.querySelectorAll('.suplans button').forEach((x) => x.setAttribute('aria-pressed', x === b ? 'true' : 'false'));
+});
+</script>
+</body>
+</html>
