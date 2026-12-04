@@ -12,6 +12,12 @@ so Channel.Create, which does need an admin, is not used. Teams creates a team
 asynchronously (HTTP 202), so we poll briefly until it is readable; if it is
 still provisioning, the next sign-in picks it up.
 
+Once the team is ready, the gaic.now Teams app (the bot) is installed into it
+too, with its RSC permissions consented by the user (the team's owner), so the
+bot posts the onboarding cards in GAIC Dashboard without anyone adding the app
+by hand. If that install fails, the team still works and the app can be added
+from Teams.
+
 Nothing here raises: failures are recorded on the TeamsWorkspace and reported
 as a status.
 """
@@ -19,17 +25,25 @@ as a status.
 import logging
 import re
 import time
+from urllib.parse import quote
 
 import requests
+from django.conf import settings
 from django.db import IntegrityError
 
-from .install import CHANNELS, DASHBOARD_CHANNEL
+from .install import CHANNELS, DASHBOARD_CHANNEL, RSC_PERMISSIONS
 from .models import TeamsWorkspace
 
 logger = logging.getLogger(__name__)
 
 GRAPH = "https://graph.microsoft.com/v1.0"
-SCOPES = ["Team.Create", "Team.ReadBasic.All", "Channel.ReadBasic.All"]
+SCOPES = ["Team.Create", "Team.ReadBasic.All", "Channel.ReadBasic.All", "AppCatalog.Read.All"]
+# Installing the app also needs TeamsAppInstallation.ReadWriteSelfForTeam, which
+# requires admin consent, so it is never requested (asking would block setup).
+# Where an admin has granted it for the organization, Microsoft includes it in
+# the token anyway and install_app() succeeds; elsewhere the install is refused
+# and the app is added to the team from Teams instead.
+INSTALL_ATTEMPTS = 4
 TEAM_NAME = "GAIC.now"
 TEAM_DESCRIPTION = "GAIC.now: AI governance and compliance updates for your organization."
 TIMEOUT = 10
@@ -155,13 +169,69 @@ def _create_team(token, workspace):
     return _result(workspace)
 
 
+def _catalog_app_id(token):
+    """The gaic.now app's id in this organization's Teams app catalog."""
+    flt = quote(f"externalId eq '{settings.TEAMS_APP_ID}'")
+    resp = _graph("GET", f"/appCatalogs/teamsApps?$filter={flt}&$select=id", token)
+    if resp.status_code != 200:
+        logger.warning("Looking up gaic.now in the app catalog failed: %s", resp.status_code)
+        return None
+    apps = resp.json().get("value", [])
+    return apps[0]["id"] if apps else None
+
+
+def install_app(token, team_id):
+    """
+    Add the gaic.now Teams app (bot) to the team, consenting its RSC permissions
+    as the signed-in team owner. Teams then sends the bot its install event, and
+    the bot posts the onboarding card in GAIC Dashboard. Returns True on success.
+    """
+    app_id = _catalog_app_id(token)
+    if not app_id:
+        logger.warning("gaic.now is not in this organization's Teams app catalog")
+        return False
+    body = {
+        "teamsApp@odata.bind": f"{GRAPH}/appCatalogs/teamsApps/{app_id}",
+        "consentedPermissionSet": {
+            "resourceSpecificPermissions": [
+                {"permissionValue": name, "permissionType": "Application"}
+                for name in RSC_PERMISSIONS
+            ]
+        },
+    }
+    for attempt in range(INSTALL_ATTEMPTS):
+        if attempt:
+            time.sleep(POLL_INTERVAL)  # a brand-new team may not accept apps yet
+        resp = _graph("POST", f"/teams/{team_id}/installedApps", token, json=body)
+        if resp.status_code in (200, 201, 204, 409):  # 409: already installed
+            return True
+        if resp.status_code not in (404, 429, 500, 502, 503):
+            break
+    logger.warning(
+        "Installing gaic.now into team %s failed: %s %s", team_id, resp.status_code, resp.text[:300]
+    )
+    return False
+
+
 def ensure_gaic_team(access_token, user, tenant_id):
     """
-    Make sure the user's organization has a GAIC.now team and return
-    {"status", "team_id", "team_name", "web_url"}. Status is one of:
-    ready, provisioning, not_member (team exists but this user is not in it),
-    failed.
+    Make sure the user's organization has a GAIC.now team with the gaic.now app
+    in it, and return {"status", "team_id", "team_name", "web_url"}. Status is
+    one of: ready, provisioning, not_member (team exists but this user is not
+    in it), failed.
     """
+    result = _ensure_team(access_token, user, tenant_id)
+    if result["status"] == TeamsWorkspace.Status.READY:
+        workspace = TeamsWorkspace.objects.filter(tenant_id=tenant_id).first()
+        if workspace and not workspace.bot_installed:
+            try:
+                install_app(access_token, workspace.team_id)
+            except Exception:
+                logger.exception("Installing gaic.now failed for tenant %s", tenant_id)
+    return result
+
+
+def _ensure_team(access_token, user, tenant_id):
     try:
         workspace = TeamsWorkspace.objects.filter(tenant_id=tenant_id).first()
 

@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>6 · Setup 1 of 2</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700;800&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="screen.css">
+</head>
+<body style="background:#f5f5f5">
+<header class="hop">
+  <a class="brand" href="index.html">Teams screens</a>
+  <nav>
+    <a href="01-permissions.html">1 Permissions</a>
+    <a href="02-regions-plan.html">2 Regions</a>
+    <a href="03-try-signup.html">3 Sign-up</a>
+    <a href="04-teams-consent.html">4 Consent</a>
+    <a href="05-installed-card.html">5 Installed card</a>
+    <a href="06-setup-organisation.html" aria-current="page">6 Organisation</a>
+    <a href="07-setup-policy.html">7 Policy form</a>
+    <a href="08-policy-written.html">8 Pro card</a>
+  </nav>
+</header>
+<main class="stage">
+  <form class="form" action="07-setup-policy.html">
+    <div class="ft"><span class="gn">g<span class="gai">ai</span>c.now</span> setup · 1 of 2</div>
+    <div class="fi">
+      <div class="intro">🏢 Tell <span class="gn">g<span class="gai">ai</span>c.now</span> about your organisation. Everything is pre-filled; change what is wrong.</div>
+      <div class="fl">
+        <label for="orgName">🏢 Organisation name</label>
+        <input id="orgName" type="text" value="Northwind Group">
+      </div>
+      <div class="fl">
+        <label for="sector">🏭 Sector</label>
+        <select id="sector">
+          <option>💳 Financial services</option>
+          <option>🩺 Healthcare and life sciences</option>
+          <option>🏛️ Public sector</option>
+          <option>🏭 Manufacturing and industrials</option>
+          <option selected>💻 Technology</option>
+          <option>🛍️ Retail and consumer</option>
+          <option>⚡ Energy and utilities</option>
+          <option>📡 Telecoms and media</option>
+          <option>🎓 Education</option>
+          <option>🏢 Other</option>
+        </select>
+      </div>
+      <div class="fl">
+        <label for="size">👥 Size</label>
+        <select id="size">
+          <option>Under 50 people</option>
+          <option selected>50 to 249</option>
+          <option>250 to 999</option>
+          <option>1,000 or more</option>
+        </select>
+      </div>
+      <div class="fl">
+        <label for="hq">📍 Headquarters</label>
+        <select id="hq">
+          <option>🇸🇦 Saudi Arabia</option>
+          <option>🇦🇪 United Arab Emirates</option>
+          <option>🇪🇺 European Union</option>
+          <option>🇬🇧 United Kingdom</option>
+          <option>🇺🇸 United States</option>
+          <option>🇨🇦 Canada</option>
+          <option>🇧🇷 Brazil</option>
+          <option selected>🇨🇳 China</option>
+          <option>🇸🇬 Singapore</option>
+          <option>🇮🇳 India</option>
+          <option>🇯🇵 Japan</option>
+          <option>🇰🇷 South Korea</option>
+          <option>🌐 Global</option>
+        </select>
+      </div>
+      <div class="fl">
+        <span class="lb">🌍 Where do you build, sell or use AI?</span>
+        <div class="ms" id="regions">
+          <button type="button">🇸🇦 Saudi Arabia</button>
+          <button type="button">🇦🇪 United Arab Emirates</button>
+          <button type="button">🇪🇺 European Union</button>
+          <button type="button">🇬🇧 United Kingdom</button>
+          <button type="button">🇺🇸 United States</button>
+          <button type="button">🇨🇦 Canada</button>
+          <button type="button">🇧🇷 Brazil</button>
+          <button type="button" aria-pressed="true">🇨🇳 China</button>
+          <button type="button">🇸🇬 Singapore</button>
+          <button type="button">🇮🇳 India</button>
+          <button type="button">🇯🇵 Japan</button>
+          <button type="button">🇰🇷 South Korea</button>
+          <button type="button">🌐 Global</button>
+        </div>
+      </div>
+    </div>
+    <div class="fa"><button class="bt pri" type="submit">Next ➡️</button></div>
+  </form>
+</main>
+<script>
+document.getElementById('regions').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') === 'true' ? 'false' : 'true');
+});
+</script>
+</body>
+</html>

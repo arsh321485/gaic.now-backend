@@ -231,11 +231,12 @@ def microsoft_callback(request):
         return _keep_opener(render(request, "users/microsoft_callback.html", context, status=400))
 
     # The organization's GAIC.now team (apps.teams_bot). If it isn't set up yet,
-    # the popup continues to the Teams setup step, which creates it.
+    # or the gaic.now app isn't in it, the popup continues to the Teams setup
+    # step, which creates the team and/or adds the app.
     workspace = TeamsWorkspace.objects.filter(tenant_id=claims["tid"]).first()
     ready = workspace is not None and workspace.status == TeamsWorkspace.Status.READY
     open_in_teams = (ready and workspace.teams_link()) or teams_url(claims["tid"])
-    if ready:
+    if ready and workspace.bot_installed:
         context["teams_url"] = open_in_teams
     else:
         request.session[TEAMS_SETUP_KEY] = {

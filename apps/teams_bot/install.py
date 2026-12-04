@@ -22,6 +22,14 @@ DASHBOARD_CHANNEL = "GAIC Dashboard"
 CHANNELS = [
     (DASHBOARD_CHANNEL, "GAIC.now dashboard for your AI compliance status."),
 ]
+# The app's RSC permissions (manifest), granted per team by its owner when the
+# app is added to a team; no admin.
+RSC_PERMISSIONS = [
+    "Channel.Create.Group",  # create the GAIC Dashboard channel
+    "ChannelSettings.Read.Group",  # list channels, find GAIC Dashboard
+    "TeamSettings.Read.Group",  # team name
+    "TeamMember.Read.Group",  # pick compliance team members (later)
+]
 
 
 def _tenant_id(activity):

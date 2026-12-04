@@ -4,7 +4,7 @@ from unittest.mock import patch
 import pytest
 from django.test import Client
 
-from apps.teams_bot import setup
+from apps.teams_bot import install, setup
 from apps.teams_bot.models import TeamsWorkspace
 from apps.users.models import User
 
@@ -42,6 +42,8 @@ class FakeGraph:
     def __init__(self, routes):
         self.routes = {
             ("GET", f"/teams/{TEAM_ID}/channels"): [channel_list(["General", *CHANNEL_NAMES])],
+            ("GET", "/appCatalogs/teamsApps"): [CATALOG],
+            ("POST", f"/teams/{TEAM_ID}/installedApps"): [FakeResponse(201)],
             **{key: list(responses) for key, responses in routes.items()},
         }
         self.calls = []
@@ -62,6 +64,7 @@ TEAM = FakeResponse(200, {"id": TEAM_ID, "displayName": "GAIC.now", "webUrl": TE
 NOT_FOUND = FakeResponse(404)
 NO_TEAMS = FakeResponse(200, {"value": []})
 CREATED = FakeResponse(202, headers={"Content-Location": f"/teams('{TEAM_ID}')"})
+CATALOG = FakeResponse(200, {"value": [{"id": "catalog-app-1"}]})
 
 
 @pytest.fixture
@@ -117,8 +120,81 @@ def test_never_creates_channels_separately(user):
         }
     )
     run(graph, user)
-    assert [p for m, p, _ in graph.calls if m == "POST"] == ["/teams"]
-    assert set(setup.SCOPES) == {"Team.Create", "Team.ReadBasic.All", "Channel.ReadBasic.All"}
+    assert not [p for m, p, _ in graph.calls if m == "POST" and "/channels" in p]
+    # Neither may be requested: both need an admin and would block Teams setup.
+    assert "Channel.Create" not in setup.SCOPES
+    assert "TeamsAppInstallation.ReadWriteSelfForTeam" not in setup.SCOPES
+
+
+def test_new_team_gets_the_gaic_app_installed_with_rsc_consent(user):
+    graph = FakeGraph(
+        {
+            ("GET", "/me/joinedTeams"): [NO_TEAMS],
+            ("POST", "/teams"): [CREATED],
+            ("GET", f"/teams/{TEAM_ID}"): [TEAM],
+        }
+    )
+    assert run(graph, user)["status"] == "ready"
+
+    (body,) = graph.posted(f"/teams/{TEAM_ID}/installedApps")
+    assert body["teamsApp@odata.bind"].endswith("/appCatalogs/teamsApps/catalog-app-1")
+    consented = body["consentedPermissionSet"]["resourceSpecificPermissions"]
+    assert {p["permissionValue"] for p in consented} == set(install.RSC_PERMISSIONS)
+    lookup = next(p for m, p, _ in graph.calls if p.startswith("/appCatalogs"))
+    assert "1605cee7-af4c-4236-a20f-221a277e9053" in lookup
+
+
+def test_app_is_not_installed_again_when_the_bot_is_already_there(user):
+    TeamsWorkspace.objects.create(
+        tenant_id=TENANT, team_id=TEAM_ID, status="ready", bot_installed=True
+    )
+    graph = FakeGraph({("GET", f"/teams/{TEAM_ID}"): [TEAM]})
+    run(graph, user)
+    assert graph.posted(f"/teams/{TEAM_ID}/installedApps") == []
+
+
+def test_existing_team_without_the_bot_gets_it(user):
+    TeamsWorkspace.objects.create(tenant_id=TENANT, team_id=TEAM_ID, status="ready")
+    graph = FakeGraph({("GET", f"/teams/{TEAM_ID}"): [TEAM]})
+    run(graph, user)
+    assert len(graph.posted(f"/teams/{TEAM_ID}/installedApps")) == 1
+
+
+def test_install_retries_while_a_new_team_is_not_ready_for_apps(user):
+    graph = FakeGraph(
+        {
+            ("GET", "/me/joinedTeams"): [NO_TEAMS],
+            ("POST", "/teams"): [CREATED],
+            ("GET", f"/teams/{TEAM_ID}"): [TEAM],
+            ("POST", f"/teams/{TEAM_ID}/installedApps"): [
+                FakeResponse(404),
+                FakeResponse(201),
+            ],
+        }
+    )
+    run(graph, user)
+    assert len(graph.posted(f"/teams/{TEAM_ID}/installedApps")) == 2
+
+
+@pytest.mark.parametrize(
+    "routes",
+    [
+        {("GET", "/appCatalogs/teamsApps"): [FakeResponse(200, {"value": []})]},
+        {("GET", "/appCatalogs/teamsApps"): [FakeResponse(403)]},
+        {("POST", f"/teams/{TEAM_ID}/installedApps"): [FakeResponse(403)]},
+    ],
+)
+def test_app_install_problems_never_break_the_team(user, routes):
+    graph = FakeGraph(
+        {
+            ("GET", "/me/joinedTeams"): [NO_TEAMS],
+            ("POST", "/teams"): [CREATED],
+            ("GET", f"/teams/{TEAM_ID}"): [TEAM],
+            **routes,
+        }
+    )
+    result = run(graph, user)
+    assert result["status"] == "ready" and result["web_url"] == DASHBOARD_URL
 
 
 def test_waits_for_dashboard_channel_of_a_new_team(user):
@@ -328,10 +404,22 @@ def test_teams_setup_without_a_signed_in_user_goes_to_teams(db):
 
 def test_with_a_ready_team_the_popup_opens_it_directly(msal_app, db):
     TeamsWorkspace.objects.create(
-        tenant_id=TENANT, team_id=TEAM_ID, status="ready", web_url=DASHBOARD_URL
+        tenant_id=TENANT,
+        team_id=TEAM_ID,
+        status="ready",
+        web_url=DASHBOARD_URL,
+        bot_installed=True,
     )
     res = sign_in(Client())
     assert popup_target(res) == DASHBOARD_URL
+
+
+def test_team_without_the_app_goes_through_setup_to_add_it(msal_app, db):
+    TeamsWorkspace.objects.create(
+        tenant_id=TENANT, team_id=TEAM_ID, status="ready", web_url=DASHBOARD_URL
+    )
+    res = sign_in(Client())
+    assert popup_target(res) == "http://testserver/api/v1/auth/microsoft/teams-setup/"
 
 
 def test_teams_link_opens_dashboard_in_documented_format(db):

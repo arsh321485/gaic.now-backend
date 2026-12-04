@@ -203,7 +203,8 @@ body.dim .stage{background:linear-gradient(180deg,#0d1433cc,#14227acc)}
 }
 .bt{
   border:1px solid #d1d1d1;border-radius:6px;padding:5px 12px;font-weight:600;font-size:14px;
-  background:#fff;color:#242424;min-height:34px;
+  background:#fff;color:#242424;min-height:34px;text-decoration:none;
+  display:inline-flex;align-items:center;
 }
 .bt.pri{background:var(--teams);border-color:var(--teams);color:#fff}
 .note{
@@ -252,6 +253,36 @@ body.dim .stage{background:linear-gradient(180deg,#0d1433cc,#14227acc)}
   background:var(--ink);color:#fff;font:800 17px/1 Outfit,sans-serif;letter-spacing:.04em;vertical-align:2px;
 }
 .gv .gn{font-size:.92em}
+.gv h3{font:700 19px/1.2 Inter,sans-serif;letter-spacing:.1em;text-transform:uppercase;color:var(--mute);margin:0 0 14px}
+.gv .list{display:grid;gap:14px;margin:0;padding:0;list-style:none}
+.gv .li{display:flex;gap:16px;align-items:flex-start;font-size:24px;line-height:1.35}
+.gv .num{flex:none;width:40px;height:40px;border-radius:12px;background:var(--cob);color:#fff;display:grid;place-items:center;font:800 22px/1 Outfit,sans-serif}
+.gv .sec+.sec{margin-top:24px}
+.gv .sec p+.list{margin-top:12px}
+
+/* Teams inline setup form */
+.form{
+  width:min(560px,100%);background:#fff;border:1px solid #e0e0e0;border-radius:8px;
+  box-shadow:0 8px 28px #0d143314;
+}
+.form .ft{padding:16px 16px 0;color:var(--teams);font:800 18px/1.3 Inter,sans-serif}
+.form .fi{padding:12px 16px 4px;display:grid;gap:14px}
+.form .intro{font-size:14.5px;color:#242424;line-height:1.45}
+.form .intro b{font-weight:700}
+.fl label,.fl .lb{display:block;font-weight:700;font-size:14.5px;margin-bottom:6px}
+.fl input,.fl select,.fl textarea{
+  width:100%;min-height:40px;border:1px solid #c7c7c7;border-radius:6px;
+  padding:8px 10px;background:#fff;font:15px Inter,sans-serif;color:#242424;
+}
+.fl textarea{min-height:72px;resize:vertical}
+.ms{display:flex;flex-wrap:wrap;gap:8px}
+.ms button{
+  border:1px solid #c7c7c7;border-radius:99px;background:#fff;padding:5px 12px;
+  font-size:14px;min-height:34px;color:#242424;
+}
+.ms button[aria-pressed=true]{background:#e8ebfa;border-color:var(--teams);color:#4f52b2;font-weight:600}
+.form .fa{display:flex;gap:8px;padding:8px 16px 16px}
+.form .fa .bt{text-decoration:none}
 
 @media(max-width:720px){
   .opts,.opts.two,.suplans{grid-template-columns:1fr}

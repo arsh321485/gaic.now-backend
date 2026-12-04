@@ -18,15 +18,9 @@ from urllib.parse import urlsplit
 from django.conf import settings
 from django.core.management.base import BaseCommand
 
-ASSETS = Path(__file__).resolve().parents[2] / "teams_app"
+from apps.teams_bot.install import RSC_PERMISSIONS
 
-# Granted per team by its owner when the app is added to a team (no admin).
-RSC_PERMISSIONS = [
-    "Channel.Create.Group",  # create the GAIC Dashboard channel
-    "ChannelSettings.Read.Group",  # list channels, find GAIC Dashboard
-    "TeamSettings.Read.Group",  # team name
-    "TeamMember.Read.Group",  # pick compliance team members (later)
-]
+ASSETS = Path(__file__).resolve().parents[2] / "teams_app"
 
 
 def manifest(version):
