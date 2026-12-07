@@ -29,6 +29,7 @@ def press(card, title, **inputs):
     activity = {
         "type": "invoke",
         "name": "adaptiveCard/action",
+        "serviceUrl": SERVICE,
         "from": {"id": "29:x", "name": "Priya Sharma", "aadObjectId": "aad-1"},
         "channelData": {"tenant": {"id": TENANT}},
         "value": {"action": {"type": "Action.Execute", "verb": action["verb"], "data": data}},
@@ -449,3 +450,62 @@ def test_setup_message_posts_the_first_card(db, text):
         Client().post(URL, json.dumps(activity), content_type="application/json")
     card = reply.call_args.args[2]["attachments"][0]["content"]
     assert title(card) == "What gaic.now will be able to do"
+
+
+# --- welcome posts when setup finishes (screens 15 to 17) ------------------------------
+
+
+@pytest.fixture(autouse=True)
+def run_follow_ups_inline():
+    """Background follow-ups (Teams posts) run straight away in tests."""
+    with patch("apps.teams_bot.onboarding._in_background", lambda fn, *args: fn(*args)):
+        yield
+
+
+@pytest.fixture
+def posts():
+    with patch("apps.teams_bot.onboarding.bot_api.post_to_channel") as post:
+        yield post
+
+
+def with_dashboard():
+    TeamsWorkspace.objects.filter(tenant_id=TENANT).update(dashboard_channel_id="19:dash@thread")
+
+
+def test_finishing_setup_posts_the_three_welcome_cards_once(team, posts):
+    with_dashboard()
+    thirteen = full_setup()
+    press(thirteen, "🚀 Finish setup")
+
+    cards = [call.args[3]["attachments"][0]["content"] for call in posts.call_args_list]
+    assert [call.args[2] for call in posts.call_args_list] == ["19:dash@thread"] * 3
+    assert "Welcome to your AI compliance hub!" in texts(cards[0])
+    assert "Northwind Group" in texts(cards[0])
+    assert [a["title"] for a in cards[0]["actions"]] == [
+        "➕ Register AI system",
+        "📊 Compliance report",
+        "📚 Regulation library",
+    ]
+    assert "deadline reminders" in texts(cards[1])
+    assert [a["title"] for a in cards[1]["actions"]] == ["⏰ Upcoming deadlines"]
+    assert "Compliance reports land here." in texts(cards[2])
+    assert TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["welcome_posted_at"]
+
+    press(thirteen, "🚀 Finish setup")  # finishing again, e.g. after an edit
+    assert posts.call_count == 3
+
+
+def test_welcome_card_buttons_say_coming_soon(team, posts):
+    card = onboarding.governance_welcome_card({"org": "Northwind Group"})
+    after = press(card, "📚 Regulation library")
+    assert "Welcome to your AI compliance hub!" in texts(after)
+    assert "Regulation library is coming in a later gaic.now update." in texts(after)
+
+    after = press(onboarding.alerts_welcome_card({}), "⏰ Upcoming deadlines")
+    assert "Upcoming deadlines is coming" in texts(after)
+
+
+def test_no_dashboard_channel_means_no_posts_but_setup_still_finishes(team, posts):
+    fourteen = press(full_setup(), "🚀 Finish setup")
+    assert title(fourteen) == "Your AI compliance hub"
+    posts.assert_not_called()

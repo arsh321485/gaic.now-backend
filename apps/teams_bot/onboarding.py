@@ -18,6 +18,7 @@ answers are stored so it can.
 
 import json
 import logging
+import threading
 from datetime import timedelta
 
 from django.conf import settings
@@ -1140,6 +1141,121 @@ def control_panel_card(state, error=None):
     )
 
 
+# --- welcome posts when setup finishes (screens 15 to 17) -------------------------------
+# Posted as separate messages in GAIC Dashboard (the design's Governance, Alerts and
+# Reports channels are not created). Their buttons lead to screens built later.
+
+
+def governance_welcome_card(state, error=None):
+    """Screen 15: welcome to the AI compliance hub."""
+    steps = "\n\n".join(
+        [
+            "1️⃣ Press **➕ Register AI system** and answer a few questions",
+            "2️⃣ gaic.now maps it to every applicable AI law and risk tier",
+            "3️⃣ Press **🧾 Record evidence** to attach proof",
+            "4️⃣ Anyone with access presses **📊 Compliance report** for the latest picture",
+        ]
+    )
+    return _plain_card(
+        [
+            {
+                "type": "Container",
+                "style": "emphasis",
+                "bleed": True,
+                "items": [
+                    {
+                        "type": "ColumnSet",
+                        "columns": [
+                            {
+                                "type": "Column",
+                                "width": "stretch",
+                                "items": [_text("**gaic.now**", size="Medium", color="Accent")],
+                            },
+                            {
+                                "type": "Column",
+                                "width": "auto",
+                                "items": [
+                                    _text(
+                                        state.get("org") or "",
+                                        weight="Bolder",
+                                        horizontalAlignment="Right",
+                                    )
+                                ],
+                            },
+                        ],
+                    }
+                ],
+            },
+            _text("👋 Welcome to your AI compliance hub!", size="Large", weight="Bolder"),
+            _text(steps, spacing="Medium"),
+        ],
+        [
+            {**_soon("➕ Register AI system", 15, state), "style": "positive"},
+            _soon("📊 Compliance report", 15, state),
+            _soon("📚 Regulation library", 15, state),
+        ],
+        error,
+        state,
+    )
+
+
+def alerts_welcome_card(state, error=None):
+    """Screen 16: where deadline reminders will appear."""
+    return _card(
+        [
+            _text("🔔 Regulatory deadline reminders and library updates will appear here."),
+            _notice(state),
+            _error(error),
+        ],
+        [_soon("⏰ Upcoming deadlines", 16, state)],
+    )
+
+
+def reports_welcome_card(state, error=None):
+    """Screen 17: where compliance reports land."""
+    return _card(
+        [
+            _text(
+                "📊 Compliance reports land here. Press **📊 Compliance report** on any "
+                "gaic.now message for an up-to-date one."
+            ),
+            _notice(state),
+            _error(error),
+        ],
+        [{**_soon("📊 Compliance report", 17, state), "style": "positive"}],
+    )
+
+
+WELCOME_CARDS = (governance_welcome_card, alerts_welcome_card, reports_welcome_card)
+
+
+def _post_welcome_cards(service_url, tenant_id, state):
+    """Post screens 15-17 to GAIC Dashboard, once per organisation (first Finish setup)."""
+    workspace = TeamsWorkspace.objects.filter(tenant_id=tenant_id).first()
+    if not (workspace and workspace.dashboard_channel_id and service_url):
+        logger.warning("No GAIC Dashboard to post welcome cards to for %s", tenant_id)
+        return
+    if workspace.onboarding.get("welcome_posted_at"):
+        return
+    portable = _portable(state)
+    for build in WELCOME_CARDS:
+        try:
+            bot_api.post_to_channel(
+                service_url,
+                tenant_id,
+                workspace.dashboard_channel_id,
+                bot_api.card_activity(build(dict(portable))),
+            )
+        except Exception:
+            logger.exception("Posting %s failed for %s", build.__name__, tenant_id)
+    _save(tenant_id, state, welcome_posted_at=_now())
+
+
+def _in_background(fn, *args):
+    """Run slow follow-up work (Teams posts) after the card has been answered."""
+    threading.Thread(target=fn, args=args, daemon=True).start()
+
+
 SCREENS = {
     1: permissions_card,
     2: regions_plan_card,
@@ -1155,7 +1271,12 @@ SCREENS = {
     12: alerts_card,
     13: summary_card,
     14: control_panel_card,
+    15: governance_welcome_card,
+    16: alerts_welcome_card,
+    17: reports_welcome_card,
 }
+# Screens whose "coming soon" buttons re-show the same card with a note.
+SOON_SCREENS = {10, 14, 15, 16, 17}
 
 
 def first_card():
@@ -1326,7 +1447,7 @@ def handle_action(activity):
     elif target == "soon":  # a button for a feature that isn't built yet
         state["notice"] = COMING_SOON_NOTE.format(feature=str(data.get("feature", "This"))[:60])
         screen = data.get("screen")
-        card = SCREENS.get(screen if screen in (10, 14) else 14)(state)
+        card = SCREENS[screen if screen in SOON_SCREENS else 14](state)
     else:
         target = int(target) if str(target).isdigit() else 1
         target = target if target in SCREENS else 1
@@ -1343,9 +1464,12 @@ def handle_action(activity):
                 )
             if target == 8:
                 _save_policy(tenant_id, state)
-            if target == 14:
+            if target == 14:  # only "Finish setup" (screen 13) leads here
                 state.pop("review", None)
                 _save_team_setup(tenant_id, state)
+                _in_background(
+                    _post_welcome_cards, activity.get("serviceUrl", ""), tenant_id, _portable(state)
+                )
             card = SCREENS[target](state)
     return {"statusCode": 200, "type": "application/vnd.microsoft.card.adaptive", "value": card}
 

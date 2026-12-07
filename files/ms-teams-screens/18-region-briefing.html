@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>18 · Region briefing</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700;800&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="screen.css">
+<link rel="stylesheet" href="visual.css">
+</head>
+<body style="background:#f5f5f5">
+<main class="stage">
+  <article class="tcard" aria-label="Region briefing: 🇨🇳 China">
+    <figure class="gimg">
+      <div class="zoombox"><div class="gvz" id="viz"><div class="gv" data-kind="briefing"><header class="vh"><span class="vlogo"><span class="bx">g<i>ai</i>c<svg viewBox="-1.05 -1.05 2.1 2.1"><path d="M0 -1C0.09 -0.36 0.36 -0.09 1 0C0.36 0.09 0.09 0.36 0 1C-0.09 0.36 -0.36 0.09 -1 0C-0.36 -0.09 -0.09 -0.36 0 -1Z" fill="currentColor"/></svg></span>.now</span><div class="vhk"><div class="k">Region briefing</div><div class="o">Northwind Group · 7 Dec 2026</div></div></header>
+<div class="vb"><h1>What applies where you operate</h1><div class="sub">gaic.now tracks 1 law across 1 region, and what to do first.</div><div class="sp"></div><div class="reg"><div class="rh"><span class="rc">CN</span>China<span class="mute small" style="margin-left:auto;font:600 18px Inter">1 law</span></div><div class="rb">
+    <div><div class="law"><span><span class="nm">China AI rules</span></span><span class="pill" style="background:#dcf7ec;color:#0b7a55;font-size:17px;padding:3px 11px 4px">In force</span></div></div>
+    <div><h3 style="margin-bottom:10px">First steps</h3><ul class="list" style="gap:10px"><li class="li small"><span class="chk" style="width:26px;height:26px"></span><span>Check algorithm filing requirements</span></li><li class="li small"><span class="chk" style="width:26px;height:26px"></span><span>Label AI-generated content</span></li><li class="li small"><span class="chk" style="width:26px;height:26px"></span><span>Run security assessments for public generative AI</span></li></ul></div></div>
+    </div></div>
+<footer class="vf"><span><span class="gn">g<i>ai</i>c.now</span> · Get AI Compliant Now</span><span>Not legal advice</span></footer></div></div></div>
+      <figcaption>Image</figcaption>
+    </figure>
+    <div class="acts">
+      <a class="bt pri" href="27-starter-checklist.html">✅ Start checklist</a>
+      <a class="bt" href="28-regulation-library.html">📚 Regulation library</a>
+      <a class="bt" href="30-deadlines.html">⏰ Deadlines</a>
+    </div>
+  </article>
+</main>
+<script>
+function fit() {
+  const box = document.querySelector('.zoombox');
+  const viz = document.getElementById('viz');
+  viz.style.zoom = '1';
+  const natural = viz.offsetHeight;
+  const z = box.clientWidth / 1000;
+  viz.style.zoom = String(z);
+  box.style.height = Math.ceil(natural * z) + 'px';
+}
+fit();
+addEventListener('resize', fit);
+</script>
+</body>
+</html>

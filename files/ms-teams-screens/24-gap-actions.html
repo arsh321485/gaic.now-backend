@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>24 · Next best actions</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700;800&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="screen.css">
+<link rel="stylesheet" href="visual.css">
+</head>
+<body style="background:#f5f5f5">
+<main class="stage">
+  <article class="tcard" aria-label="Top 8 actions">
+    <figure class="gimg">
+      <div class="zoombox"><div class="gvz" id="viz"><div class="gv" data-kind="card"><header class="vh"><span class="vlogo"><span class="bx">g<i>ai</i>c<svg viewBox="-1.05 -1.05 2.1 2.1"><path d="M0 -1C0.09 -0.36 0.36 -0.09 1 0C0.36 0.09 0.09 0.36 0 1C-0.09 0.36 -0.36 0.09 -1 0C-0.36 -0.09 -0.09 -0.36 0 -1Z" fill="currentColor"/></svg></span>.now</span><div class="vhk"><div class="k"></div><div class="o">Northwind Group</div></div></header>
+<div class="vb"><div class="row" style="gap:20px;align-items:flex-start;margin-bottom:26px"><span class="ic" style="width:68px;height:68px;border-radius:20px;font-size:38px">🎯</span><h1 style="flex:1">Next best actions</h1></div><div class="sec"><ul class="list"><li class="li"><span class="num">1</span><span>⚖️ <b>Algorithmic / fundamental-rights impact assessment</b> (<span class="code">IMP-01</span>) – CV Screening Assistant</span></li></ul><p>closes 4 obligation(s): China AI rules, ISO/IEC 42001</p><ul class="list"><li class="li"><span class="num">2</span><span>📢 <b>Transparency notice to users</b> (<span class="code">TRN-01</span>) – CV Screening Assistant</span></li></ul><p>closes 3 obligation(s): China AI rules, ISO/IEC 42001</p><ul class="list"><li class="li"><span class="num">3</span><span>🏛️ <b>AI governance structure &amp; accountable owner</b> (<span class="code">GOV-01</span>) – Organisation-wide</span></li></ul><p>closes 4 obligation(s): ISO/IEC 42001</p><ul class="list"><li class="li"><span class="num">4</span><span>🔒 <b>Privacy &amp; personal-data compliance</b> (<span class="code">DAT-02</span>) – CV Screening Assistant</span></li></ul><p>closes 2 obligation(s): China AI rules, ISO/IEC 42001</p><p><i>and 8 more</i></p></div></div>
+<footer class="vf"><span><span class="gn">g<i>ai</i>c.now</span> · Get AI Compliant Now</span><span>Not legal advice</span></footer></div></div></div>
+      <figcaption>Image</figcaption>
+    </figure>
+    <div class="acts">
+      <a class="bt pri" href="23-my-tasks.html">📋 Work through them</a>
+      <a class="bt" href="25-compliance-report.html">📊 Compliance report</a>
+    </div>
+  </article>
+</main>
+<script>
+function fit() {
+  const box = document.querySelector('.zoombox');
+  const viz = document.getElementById('viz');
+  viz.style.zoom = '1';
+  const natural = viz.offsetHeight;
+  const z = box.clientWidth / 1000;
+  viz.style.zoom = String(z);
+  box.style.height = Math.ceil(natural * z) + 'px';
+}
+fit();
+addEventListener('resize', fit);
+</script>
+</body>
+</html>
