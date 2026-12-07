@@ -18,10 +18,12 @@ answers are stored so it can.
 
 import json
 import logging
+from datetime import timedelta
 
 from django.conf import settings
 from django.utils import timezone
 
+from . import bot_api
 from .models import TeamsWorkspace
 
 logger = logging.getLogger(__name__)
@@ -93,18 +95,36 @@ def _row(icon, title, detail, color="Default"):
     }
 
 
-def _go(title, to, state, primary=False, keep_inputs=True):
+def _go(title, to, state, primary=False, keep_inputs=True, **extra):
     action = {
         "type": "Action.Execute",
         "title": title,
         "verb": VERB,
-        "data": {"to": to, "s": json.dumps(state)},
+        # The team member list is looked up again when needed, so cards stay small.
+        "data": {"to": to, "s": json.dumps(_portable(state)), **extra},
     }
     if primary:
         action["style"] = "positive"
     if not keep_inputs:
         action["associatedInputs"] = "none"
     return action
+
+
+def _portable(state):
+    return {k: v for k, v in state.items() if k not in ("members", "notice")}
+
+
+def _forward(title, to, state):
+    """A form's main button; when editing from the summary (screen 13), it goes back there."""
+    if state.get("review"):
+        return _go("Save ✅", 13, state, primary=True)
+    return _go(title, to, state, primary=True)
+
+
+def _notice(state):
+    """A one-off note set by a button that only shows a message (e.g. coming soon)."""
+    message = state.pop("notice", None)
+    return _text(message, color="Accent", spacing="Medium") if message else None
 
 
 def _card(body, actions):
@@ -552,7 +572,7 @@ def organisation_card(state, error=None):
             ),
             _error(error),
         ],
-        [_go("Next ➡️", 7, state, primary=True)],
+        [_forward("Next ➡️", 7, state)],
     )
 
 
@@ -603,7 +623,7 @@ def policy_card(state, error=None):
             _field("other_tools", state["other_tools"], max_length=500),
             _error(error),
         ],
-        [_go("Create my policy 📜", 8, state, primary=True)],
+        [_forward("Create my policy 📜", 8, state)],
     )
 
 
@@ -689,22 +709,435 @@ def policy_written_card(state, error=None):
             ],
         },
     ]
-    if state.get("trial"):
-        body.append(
-            _text(
-                "✅ Your 14-day Pro trial request is in. We'll set it up for "
-                f"{org} and let you know here.",
-                color="Good",
-                spacing="Medium",
-            )
-        )
     body.append(_error(error))
-    actions = [
-        {"type": "Action.OpenUrl", "title": "⭐ Compare plans", "url": settings.FRONTEND_URL},
+    return _card(
+        body,
+        [
+            _go("🚀 Start 14-day Pro trial", "trial", state, primary=True, keep_inputs=False),
+            _go("⭐ Compare plans", 9, state, keep_inputs=False),
+        ],
+    )
+
+
+# --- Pro trial and team setup (screens 9 to 14) -----------------------------------------
+
+TRIAL_DAYS = 14
+ROLES = [("contributor", "Contributor"), ("viewer", "Viewer")]
+REMINDERS = [("30", "30 days before"), ("7", "7 days before"), ("1", "1 day before")]
+DIGEST_DAYS = [
+    ("monday", "Monday"),
+    ("tuesday", "Tuesday"),
+    ("wednesday", "Wednesday"),
+    ("thursday", "Thursday"),
+    ("friday", "Friday"),
+    ("none", "No weekly digest"),
+]
+PRIVACY = [("private", "Private (invited people only)"), ("public", "Public (anyone can join)")]
+PEOPLE_GROUPS = [
+    ("compliance", "🛡️ Compliance team (review high-risk systems, see everything)", "🛡️ Compliance"),
+    ("owners", "🧑‍💻 AI system owners (register systems, record evidence)", "🧑‍💻 Owners"),
+    ("viewers", "👀 Viewers (leadership, audit: reports only)", "👀 Viewers"),
+]
+TEAM_DEFAULTS = {
+    "compliance": [],
+    "owners": [],
+    "viewers": [],
+    "default_role": "contributor",
+    "reminders": ["30", "7", "1"],
+    "digest": "monday",
+    "privacy": "private",
+    "welcome": True,
+}
+# Region starter checklists for the control panel (screen 14).
+CHECKLISTS = {
+    "cn": [
+        "Check algorithm filing requirements",
+        "Label AI-generated content",
+        "Run security assessments for public generative AI",
+    ],
+}
+# Buttons for features that are not built yet: pressing one shows a note.
+COMING_SOON_NOTE = "🚧 {feature} is coming in a later gaic.now update."
+
+
+def _team_members(state):
+    """
+    {AAD user id: display name} for the organisation's GAIC.now team, from Graph
+    with the app's RSC grant (TeamMember.Read.Group). Cached in the card state.
+    """
+    if "members" in state:
+        return state["members"]
+    members = {}
+    workspace = TeamsWorkspace.objects.filter(tenant_id=state.get("tenant", "")).first()
+    if workspace and workspace.team_id:
+        try:
+            resp = bot_api.graph(
+                "GET", f"/teams/{workspace.team_id}/members?$top=100", workspace.tenant_id
+            )
+            if resp.status_code == 200:
+                members = {
+                    m["userId"]: m.get("displayName") or m.get("email") or "Someone"
+                    for m in resp.json().get("value", [])
+                    if m.get("userId")
+                }
+            else:
+                logger.warning("Listing team members failed: %s", resp.status_code)
+        except Exception:
+            logger.exception("Listing team members failed for %s", workspace.team_id)
+    if state.get("aad") and state["aad"] not in members:
+        members[state["aad"]] = state.get("name") or "You"
+    state["members"] = members
+    return members
+
+
+def _with_team_defaults(state):
+    for key, value in TEAM_DEFAULTS.items():
+        state.setdefault(key, list(value) if isinstance(value, list) else value)
+    return state
+
+
+def _trial_until(state):
+    return (
+        state.get("trial_ends") or (timezone.localdate() + timedelta(days=TRIAL_DAYS)).isoformat()
+    )
+
+
+def _soon(title, screen, state):
+    return _go(title, "soon", state, keep_inputs=False, screen=screen, feature=title[2:])
+
+
+def _plain_card(body, actions, error=None, state=None):
+    """Body text cards (screens 9, 10, 13) share the gaic.now footer."""
+    footer = {
+        "type": "ColumnSet",
+        "spacing": "Large",
+        "separator": True,
+        "columns": [
+            {
+                "type": "Column",
+                "width": "stretch",
+                "items": [_text("gaic.now · Get AI Compliant Now", size="Small", isSubtle=True)],
+            },
+            {
+                "type": "Column",
+                "width": "auto",
+                "items": [_text("Not legal advice", size="Small", isSubtle=True)],
+            },
+        ],
+    }
+    return _card([*body, _notice(state or {}), _error(error), footer], actions)
+
+
+def compare_plans_card(state, error=None):
+    """Screen 9: what Pro adds, from Compare plans."""
+    features = "\n".join(
+        [
+            "🤖 AI system register mapped to every law in your regions",
+            "🏅 ISO/IEC 42001 certification readiness and Statement of Applicability",
+            "📊 Compliance report on demand, by law, region and system",
+            "👀 Reviews, tasks, evidence and reminders for your whole team",
+            "🌍 Multi-region operation with region leads and region reports",
+        ]
+    )
+    return _plain_card(
+        [
+            _text(
+                "⭐ **Compliance tracking is part of gaic.now Pro.** "
+                "Your free plan includes your tailored AI policy."
+            ),
+            _text(features, spacing="Medium"),
+            _text(
+                "Only an admin can start the trial. No card details needed for the trial.",
+                size="Small",
+                isSubtle=True,
+                spacing="Medium",
+            ),
+        ],
+        [
+            _go("🚀 Start 14-day Pro trial", "trial", state, primary=True, keep_inputs=False),
+            _go("📜 My AI policy", 8, state, keep_inputs=False),
+        ],
+        error,
+        state,
+    )
+
+
+def trial_started_card(state, error=None):
+    """Screen 10: the Pro trial has started."""
+    return _plain_card(
+        [
+            _text(
+                f"⭐ **Your 14-day Pro trial has started** (until {_trial_until(state)}). "
+                "Everything is unlocked for your whole team."
+            ),
+        ],
+        [
+            _go("⚙️ Set up your team and channels", 11, state, primary=True, keep_inputs=False),
+            _soon("➕ Register AI system", 10, state),
+            _soon("🏅 ISO 42001 readiness", 10, state),
+        ],
+        error,
+        state,
+    )
+
+
+def people_card(state, error=None):
+    """Screen 11: setup 3 of 4, people and roles."""
+    _with_team_defaults(state)
+    members = _team_members(state)
+    choices = [
+        (user_id, f"@{name}{' (you)' if user_id == state.get('aad') else ''}")
+        for user_id, name in sorted(members.items(), key=lambda item: item[1].lower())
     ]
-    if not state.get("trial"):
-        actions.insert(0, _go("🚀 Start 14-day Pro trial", "trial", state, primary=True))
-    return _card(body, actions)
+    body = [
+        _form_title("3 of 4"),
+        _text(
+            "👥 Who should be involved? You are already an admin. "
+            "You can change this later from People and roles.",
+            spacing="Small",
+        ),
+    ]
+    for key, label, _ in PEOPLE_GROUPS:
+        body += [
+            _label(label),
+            _choice(key, choices, state[key], multi=True, placeholder="Pick people"),
+        ]
+    body += [
+        _label("🔓 Everyone else who opens gaic.now is a…"),
+        _choice("default_role", ROLES, state["default_role"]),
+        _error(error),
+    ]
+    return _card(body, [_forward("Next ➡️", 12, state)])
+
+
+def alerts_card(state, error=None):
+    """Screen 12: setup 4 of 4, reminders and channels."""
+    _with_team_defaults(state)
+    return _card(
+        [
+            _form_title("4 of 4"),
+            _text("🔔 How should gaic.now keep you posted?", spacing="Small"),
+            _label("⏰ Remind us before key legal dates"),
+            _choice("reminders", REMINDERS, state["reminders"], multi=True, style="expanded"),
+            _label("🗞️ Weekly digest in the governance channel"),
+            _choice("digest", DIGEST_DAYS, state["digest"]),
+            _label("🔒 Governance and reports channels"),
+            _choice("privacy", PRIVACY, state["privacy"]),
+            {
+                "type": "Input.Toggle",
+                "id": "welcome",
+                "title": "👋 Send everyone a welcome message when setup finishes",
+                "value": "true" if state["welcome"] else "false",
+                "valueOn": "true",
+                "valueOff": "false",
+                "wrap": True,
+                "spacing": "Medium",
+            },
+            _error(error),
+        ],
+        [_go("Review ✅", 13, state, primary=True)],
+    )
+
+
+def _names(state, key):
+    members = _team_members(state)
+    names = [members.get(user_id, "Someone") for user_id in state.get(key, [])]
+    return ", ".join(names) if names else "_Nobody yet_"
+
+
+def summary_card(state, error=None):
+    """Screen 13: check your setup."""
+    _with_defaults(state)
+    _with_team_defaults(state)
+    sector = dict(SECTORS).get(state["sector"], "")
+    size = dict(SIZES).get(state["size"], "")
+    hq = REGION_FLAGS.get(state["hq"], "")
+    where = ", ".join(REGION_FLAGS[r] for r in state["regions"] if r in REGION_FLAGS)
+    frameworks = ", ".join(dict(STANDARDS)[s] for s in state["standards"]) or "none"
+    people = "\n".join(f"{short}: {_names(state, key)}" for key, _, short in PEOPLE_GROUPS)
+    role = dict(ROLES)[state["default_role"]].lower()
+    reminders = ", ".join(f"{d}d" for d in state["reminders"]) or "no reminders"
+    digest = (
+        "no weekly digest"
+        if state["digest"] == "none"
+        else f"digest {dict(DIGEST_DAYS)[state['digest']]}"
+    )
+    welcome = "welcome messages on" if state["welcome"] else "welcome messages off"
+    sections = [
+        ("1. Organisation", f"{state['org']} · {sector} · {size}\nHQ {hq} · operates in {where}"),
+        ("2. Rules to track", f"Laws for your regions · frameworks: {frameworks}"),
+        ("3. People and roles", f"{people}\nEveryone else: {role}"),
+        (
+            "4. Alerts and channels",
+            f"Reminders {reminders} · {digest} · channels {state['privacy']} · {welcome}",
+        ),
+    ]
+    review = {**state, "review": True}
+    body = [_title("✅ Check your setup")]
+    for heading, text in sections:
+        body += [_text(heading, weight="Bolder", spacing="Medium"), _text(text, spacing="Small")]
+    body += [
+        {
+            "type": "ActionSet",
+            "spacing": "Medium",
+            "actions": [
+                _go("✏️ Organisation", 6, review, keep_inputs=False),
+                _go("✏️ Rules", 7, review, keep_inputs=False),
+                _go("✏️ People", 11, review, keep_inputs=False),
+                _go("✏️ Alerts", 12, review, keep_inputs=False),
+            ],
+        },
+        _text(
+            "Finishing saves your setup and opens your gaic.now control panel. Welcome cards "
+            "for the people above and reminders are sent once those features are switched on.",
+            size="Small",
+            isSubtle=True,
+            spacing="Medium",
+        ),
+    ]
+    return _plain_card(
+        body,
+        [_go("🚀 Finish setup", 14, state, primary=True, keep_inputs=False)],
+        error,
+        state,
+    )
+
+
+def control_panel_card(state, error=None):
+    """Screen 14: setup complete, the control panel."""
+    _with_defaults(state)
+    _with_team_defaults(state)
+    org = state.get("org") or "Your organisation"
+    people = {state.get("aad")} | {
+        user_id for key, *_ in PEOPLE_GROUPS for user_id in state.get(key, [])
+    }
+    people.discard(None)
+    people.discard("")
+    regions = [r for r in state["regions"] if r in REGION_NAMES]
+    laws = len(state.get("laws", regions))
+    checklist = [item for r in regions for item in CHECKLISTS.get(r, [])] or [
+        f"Map your AI systems to the {REGION_NAMES[r].split(' ', 1)[1]} AI rules" for r in regions
+    ]
+
+    def tile(number, label, sub=""):
+        return {
+            "type": "Column",
+            "width": "stretch",
+            "items": [
+                _text(str(number), size="ExtraLarge", weight="Bolder", color="Accent"),
+                _text(label, weight="Bolder", spacing="None"),
+                _text(sub, size="Small", isSubtle=True, spacing="None"),
+            ],
+        }
+
+    body = [
+        {
+            "type": "Container",
+            "style": "emphasis",
+            "bleed": True,
+            "items": [
+                {
+                    "type": "ColumnSet",
+                    "columns": [
+                        {
+                            "type": "Column",
+                            "width": "stretch",
+                            "items": [_text("**gaic.now**", size="Medium", color="Accent")],
+                        },
+                        {
+                            "type": "Column",
+                            "width": "auto",
+                            "items": [
+                                _text(
+                                    "Control panel", weight="Bolder", horizontalAlignment="Right"
+                                ),
+                                _text(
+                                    f"{org} · {timezone.localdate():%d %b %Y}",
+                                    size="Small",
+                                    isSubtle=True,
+                                    spacing="None",
+                                    horizontalAlignment="Right",
+                                ),
+                            ],
+                        },
+                    ],
+                }
+            ],
+        },
+        _title("Your AI compliance hub"),
+        _text(
+            f"⚪ Not assessed · ⭐ Pro trial to {_trial_until(state)} · 🏅 ISO 42001 0%",
+            spacing="Small",
+        ),
+        _text(
+            f"{' '.join(REGION_NAMES[r].split(' ', 1)[0] for r in regions)} · "
+            f"{laws} law{'s' if laws != 1 else ''} tracked",
+            isSubtle=True,
+            spacing="Small",
+        ),
+        {
+            "type": "ColumnSet",
+            "spacing": "Large",
+            "separator": True,
+            "columns": [
+                tile(0, "AI systems", "0 high-risk"),
+                tile(0, "Awaiting review", "all clear"),
+                tile(len(people), "People", "with a role"),
+                tile("–", "Next key date", "None scheduled"),
+            ],
+        },
+        _text(
+            f"Starter checklist · 0 of {len(checklist)}",
+            weight="Bolder",
+            spacing="Large",
+            separator=True,
+        ),
+        _text("\n".join(f"☐ {item}" for item in checklist), spacing="Small"),
+        _text("Waiting for review", weight="Bolder", spacing="Medium"),
+        _text("Nothing waiting. 🎉", isSubtle=True, spacing="Small"),
+        _notice(state),
+        _error(error),
+        {
+            "type": "ColumnSet",
+            "spacing": "Large",
+            "separator": True,
+            "columns": [
+                {
+                    "type": "Column",
+                    "width": "stretch",
+                    "items": [
+                        _text("gaic.now · Get AI Compliant Now", size="Small", isSubtle=True)
+                    ],
+                },
+                {
+                    "type": "Column",
+                    "width": "auto",
+                    "items": [_text("You are Admin", size="Small", isSubtle=True)],
+                },
+            ],
+        },
+        {
+            "type": "ActionSet",
+            "spacing": "Medium",
+            "actions": [
+                _soon("🏅 ISO 42001 readiness", 14, state),
+                _soon("🌍 Region reports", 14, state),
+                _go("📜 AI policy", 8, state, keep_inputs=False),
+                _soon("✅ Starter checklist", 14, state),
+                _soon("📋 My tasks", 14, state),
+            ],
+        },
+    ]
+    return _card(
+        body,
+        [
+            {**_soon("➕ Register AI system", 14, state), "style": "positive"},
+            _go("👥 People and roles", 11, {**state, "review": False}, keep_inputs=False),
+            _soon("🗺️ Region briefing", 14, state),
+            _soon("📊 Compliance report", 14, state),
+            _soon("⚙️ Settings", 14, state),
+        ],
+    )
 
 
 SCREENS = {
@@ -716,6 +1149,12 @@ SCREENS = {
     6: organisation_card,
     7: policy_card,
     8: policy_written_card,
+    9: compare_plans_card,
+    10: trial_started_card,
+    11: people_card,
+    12: alerts_card,
+    13: summary_card,
+    14: control_panel_card,
 }
 
 
@@ -732,7 +1171,10 @@ MULTI_INPUTS = {
     "laws": set(REGION_NAMES),
     "standards": {value for value, _ in STANDARDS},
     "tools": {value for value, _ in AI_TOOLS},
+    "reminders": {value for value, _ in REMINDERS},
 }
+# People pickers: values must be members of the organisation's team.
+PEOPLE_INPUTS = {key for key, *_ in PEOPLE_GROUPS}
 # Single-choice inputs and their allowed values.
 CHOICE_INPUTS = {
     "plan": {"free", "pro"},
@@ -741,6 +1183,9 @@ CHOICE_INPUTS = {
     "hq": set(REGION_NAMES),
     "approver": {value for value, _ in APPROVERS},
     "iso_months": set(ISO_MONTHS),
+    "default_role": {value for value, _ in ROLES},
+    "digest": {value for value, _ in DIGEST_DAYS},
+    "privacy": {value for value, _ in PRIVACY},
 }
 TEXT_INPUTS = {
     "email": 200,
@@ -762,12 +1207,15 @@ def _merge_inputs(state, data):
     for key, value in data.items():
         if key in MULTI_INPUTS:
             state[key] = [v for v in str(value).split(",") if v in MULTI_INPUTS[key]]
+        elif key in PEOPLE_INPUTS:
+            members = _team_members(state)
+            state[key] = [v for v in str(value).split(",") if v in members]
         elif key in CHOICE_INPUTS:
             if value in CHOICE_INPUTS[key]:
                 state[key] = value
         elif key in TEXT_INPUTS:
             state[key] = str(value).strip()[: TEXT_INPUTS[key]]
-        elif key == "agree":
+        elif key in ("agree", "welcome"):
             state[key] = value == "true"
     if "regions" in data:
         # Laws follow the regions: drop laws for regions no longer picked.
@@ -775,31 +1223,48 @@ def _merge_inputs(state, data):
     return state
 
 
-def _validate(target, state, data):
-    """Error message if the screen being left is incomplete, else None."""
-    if target == 3 and "regions" in data:  # leaving screen 2
-        if not state.get("regions"):
-            return "Pick at least one region."
-        if not state.get("agree"):
-            return "Please accept the terms to continue."
-    if target == 4 and "org" in data:  # leaving screen 3
-        if not state.get("regions"):
-            return "Pick at least one region."
-        if not state.get("org"):
-            return "Enter your organisation name."
-        if not state.get("agree"):
-            return "Please accept the terms to continue."
-    if target == 7 and "org" in data:  # leaving screen 6
-        if not state.get("org"):
-            return "Enter your organisation name."
-        if not state.get("regions"):
-            return "Pick at least one region."
-    if target == 8 and "owner" in data:  # leaving screen 7
-        if not state.get("laws") and not state.get("standards"):
-            return "Pick at least one law or standard for your policy."
-        if not state.get("owner"):
-            return "Enter the policy owner."
+def _source_screen(data):
+    """Which form a button press came from, told apart by the inputs it sent."""
+    if "sector" in data:  # screen 6 also sends regions and org
+        return 6
+    if "owner" in data:
+        return 7
+    if "regions" in data:
+        return 2
+    if "org" in data:
+        return 3
     return None
+
+
+def _validate(state, data):
+    """(error message, screen to show it on) if the form being left is incomplete."""
+    source = _source_screen(data)
+    checks = {
+        2: [
+            (not state.get("regions"), "Pick at least one region."),
+            (not state.get("agree"), "Please accept the terms to continue."),
+        ],
+        3: [
+            (not state.get("regions"), "Pick at least one region."),
+            (not state.get("org"), "Enter your organisation name."),
+            (not state.get("agree"), "Please accept the terms to continue."),
+        ],
+        6: [
+            (not state.get("org"), "Enter your organisation name."),
+            (not state.get("regions"), "Pick at least one region."),
+        ],
+        7: [
+            (
+                not state.get("laws") and not state.get("standards"),
+                "Pick at least one law or standard for your policy.",
+            ),
+            (not state.get("owner"), "Enter the policy owner."),
+        ],
+    }
+    for failed, message in checks.get(source, []):
+        if failed:
+            return message, source
+    return None, None
 
 
 def _save(tenant_id, state, **extra):
@@ -828,13 +1293,14 @@ def handle_action(activity):
         state = json.loads(data.get("s") or "{}")
     except ValueError:
         state = {}
-    state.pop("agree", None)  # terms must be accepted on each screen that asks for them
-    _merge_inputs(state, data)
-
     sender = activity.get("from") or {}
     state.setdefault("name", sender.get("name", ""))
     state.setdefault("aad", sender.get("aadObjectId", ""))
     tenant_id = ((activity.get("channelData") or {}).get("tenant") or {}).get("id", "")
+    state["tenant"] = tenant_id  # people pickers look up this organisation's team
+
+    state.pop("agree", None)  # terms must be accepted on each screen that asks for them
+    _merge_inputs(state, data)
 
     target = data.get("to", 1)
     if action.get("verb") != VERB:
@@ -844,15 +1310,29 @@ def handle_action(activity):
         _save_policy(tenant_id, state, defaults=True)
         card = policy_written_card(state)
     elif target == "trial":
-        state["trial"] = True
-        _save(tenant_id, state, pro_trial={**_person(state), "requested_at": _now()})
-        card = policy_written_card(state)
+        # One trial per organisation: pressing Start again keeps the first one.
+        workspace = TeamsWorkspace.objects.filter(tenant_id=tenant_id).first()
+        started = (workspace.onboarding if workspace else {}).get("pro_trial")
+        if started:
+            state["trial_ends"] = started["ends_on"]
+        else:
+            state["trial_ends"] = _trial_until(state)
+            _save(
+                tenant_id,
+                state,
+                pro_trial={**_person(state), "started_at": _now(), "ends_on": state["trial_ends"]},
+            )
+        card = trial_started_card(state)
+    elif target == "soon":  # a button for a feature that isn't built yet
+        state["notice"] = COMING_SOON_NOTE.format(feature=str(data.get("feature", "This"))[:60])
+        screen = data.get("screen")
+        card = SCREENS.get(screen if screen in (10, 14) else 14)(state)
     else:
         target = int(target) if str(target).isdigit() else 1
         target = target if target in SCREENS else 1
-        error = _validate(target, state, data)
+        error, source = _validate(state, data)
         if error:
-            card = SCREENS[target - 1](state, error)
+            card = SCREENS[source](state, error)
         else:
             if target == 5:
                 _save(
@@ -863,8 +1343,32 @@ def handle_action(activity):
                 )
             if target == 8:
                 _save_policy(tenant_id, state)
+            if target == 14:
+                state.pop("review", None)
+                _save_team_setup(tenant_id, state)
             card = SCREENS[target](state)
     return {"statusCode": 200, "type": "application/vnd.microsoft.card.adaptive", "value": card}
+
+
+def _save_team_setup(tenant_id, state):
+    _with_defaults(state)
+    _with_team_defaults(state)
+    members = _team_members(state)
+    _save(
+        tenant_id,
+        state,
+        setup={k: state.get(k) for k in SETUP_FIELDS},
+        team_setup={
+            **{
+                key: [{"aad": uid, "name": members.get(uid, "")} for uid in state[key]]
+                for key, *_ in PEOPLE_GROUPS
+            },
+            "admins": [_person(state)],
+            **{k: state[k] for k in ("default_role", "reminders", "digest", "privacy", "welcome")},
+            "finished_by": _person(state),
+            "finished_at": _now(),
+        },
+    )
 
 
 def _save_policy(tenant_id, state, defaults=False):

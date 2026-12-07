@@ -21,7 +21,8 @@ def trusted(settings):
 
 def press(card, title, **inputs):
     """Press a button on `card` (sending `inputs`) and return the card Teams shows next."""
-    action = next(a for a in card["actions"] if a["title"] == title)
+    in_body = [a for b in card["body"] if b.get("type") == "ActionSet" for a in b["actions"]]
+    action = next(a for a in [*card["actions"], *in_body] if a["title"] == title)
     data = {**action["data"]}
     if action.get("associatedInputs") != "none":
         data.update(inputs)
@@ -250,15 +251,175 @@ def test_use_defaults_skips_the_forms(db):
     assert saved["signup"]["org"] == "Northwind Group"  # earlier answers are kept
 
 
-def test_pro_trial_request_is_recorded_once(db):
-    TeamsWorkspace.objects.create(tenant_id=TENANT, team_id="team-1", status="ready")
-    eight = press(press(screen_four(), "Accept"), "⏩ Use defaults")
-    after = press(eight, "🚀 Start 14-day Pro trial")
+# --- screens 9 to 14: Pro trial and team setup ------------------------------------------
 
-    assert "Pro trial request is in" in texts(after)
-    assert [a["title"] for a in after["actions"]] == ["⭐ Compare plans"]
+
+class Members:
+    """Graph's team member list for the organisation's team."""
+
+    def __init__(self, status=200):
+        self.status_code = status
+        self.calls = 0
+
+    def json(self):
+        return {
+            "value": [
+                {"userId": "aad-1", "displayName": "Priya Sharma"},
+                {"userId": "aad-2", "displayName": "Sam Lee"},
+                {"userId": "aad-3", "displayName": "Alex Chen"},
+            ]
+        }
+
+
+@pytest.fixture
+def team(db):
+    TeamsWorkspace.objects.create(tenant_id=TENANT, team_id="team-1", status="ready")
+    with patch("apps.teams_bot.onboarding.bot_api.graph", return_value=Members()) as graph:
+        yield graph
+
+
+def policy_written():
+    return press(press(screen_four(), "Accept"), "⏩ Use defaults")
+
+
+def trial_started():
+    return press(policy_written(), "🚀 Start 14-day Pro trial")
+
+
+def test_compare_plans_shows_what_pro_adds(team):
+    nine = press(policy_written(), "⭐ Compare plans")
+    assert "Compliance tracking is part of gaic.now Pro." in texts(nine)
+    assert "ISO/IEC 42001 certification readiness" in texts(nine)
+    assert [a["title"] for a in nine["actions"]] == ["🚀 Start 14-day Pro trial", "📜 My AI policy"]
+    back = press(nine, "📜 My AI policy")
+    assert title(back) == "Your policy is written. Pro makes it happen."
+
+
+def test_start_trial_shows_trial_started_and_saves_end_date(team):
+    ten = trial_started()
     trial = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["pro_trial"]
-    assert trial["name"] == "Priya Sharma" and trial["requested_at"]
+    assert trial["name"] == "Priya Sharma" and trial["started_at"]
+    assert f"(until {trial['ends_on']})" in texts(ten)
+    assert [a["title"] for a in ten["actions"]] == [
+        "⚙️ Set up your team and channels",
+        "➕ Register AI system",
+        "🏅 ISO 42001 readiness",
+    ]
+    # Starting again (e.g. from Compare plans) keeps the first trial and its end date.
+    again = press(press(policy_written(), "⭐ Compare plans"), "🚀 Start 14-day Pro trial")
+    assert TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["pro_trial"] == trial
+    assert f"(until {trial['ends_on']})" in texts(again)
+
+
+def test_features_not_built_yet_say_coming_soon(team):
+    after = press(trial_started(), "➕ Register AI system")
+    assert "Register AI system is coming in a later gaic.now update." in texts(after)
+    assert [a["title"] for a in after["actions"]][0] == "⚙️ Set up your team and channels"
+
+
+def test_people_lists_the_team_members(team):
+    eleven = press(trial_started(), "⚙️ Set up your team and channels")
+    assert "setup · 3 of 4" in texts(eleven)
+    compliance = next(b for b in eleven["body"] if b.get("id") == "compliance")
+    assert [c["title"] for c in compliance["choices"]] == [
+        "@Alex Chen",
+        "@Priya Sharma (you)",
+        "@Sam Lee",
+    ]
+    assert value_of(eleven, "default_role") == "contributor"
+    assert "members" not in json.dumps(eleven["actions"])  # looked up again, not carried
+
+
+def full_setup():
+    eleven = press(trial_started(), "⚙️ Set up your team and channels")
+    twelve = press(
+        eleven,
+        "Next ➡️",
+        compliance="aad-2,not-a-member",
+        owners="aad-3",
+        viewers="",
+        default_role="viewer",
+    )
+    return press(
+        twelve, "Review ✅", reminders="30,7", digest="friday", privacy="public", welcome="false"
+    )
+
+
+def test_alerts_defaults_match_the_design(team):
+    eleven = press(trial_started(), "⚙️ Set up your team and channels")
+    twelve = press(
+        eleven, "Next ➡️", compliance="", owners="", viewers="", default_role="contributor"
+    )
+    assert "setup · 4 of 4" in texts(twelve)
+    assert value_of(twelve, "reminders") == "30,7,1"
+    assert value_of(twelve, "digest") == "monday"
+    assert value_of(twelve, "privacy") == "private"
+    assert value_of(twelve, "welcome") == "true"
+
+
+def test_summary_shows_everything_chosen(team):
+    thirteen = full_setup()
+    assert title(thirteen) == "✅ Check your setup"
+    body = texts(thirteen)
+    assert "Northwind Group" in body and "HQ 🇨🇳 China" in body
+    assert "🛡️ Compliance: Sam Lee" in body  # unknown ids dropped
+    assert "🧑‍💻 Owners: Alex Chen" in body and "👀 Viewers: _Nobody yet_" in body
+    assert "Everyone else: viewer" in body
+    assert "Reminders 30d, 7d · digest Friday · channels public · welcome messages off" in body
+    assert "#gaic-governance" not in body  # those channels are not created
+
+
+def test_edit_from_summary_returns_to_summary(team):
+    people = press(full_setup(), "✏️ People")
+    assert [a["title"] for a in people["actions"]] == ["Save ✅"]
+    back = press(
+        people, "Save ✅", compliance="aad-1", owners="", viewers="", default_role="viewer"
+    )
+    assert title(back) == "✅ Check your setup"
+    assert "🛡️ Compliance: Priya Sharma" in texts(back)
+
+    organisation = press(back, "✏️ Organisation")
+    again = press(
+        organisation, "Save ✅", org="", sector="technology", size="lt50", hq="cn", regions="cn"
+    )
+    assert "Enter your organisation name." in texts(again)  # still validated
+
+
+def test_finish_saves_team_setup_and_shows_control_panel(team):
+    fourteen = press(full_setup(), "🚀 Finish setup")
+    assert title(fourteen) == "Your AI compliance hub"
+    body = texts(fourteen)
+    assert "Control panel" in body and "Northwind Group" in body
+    assert "Starter checklist · 0 of 3" in body and "Label AI-generated content" in body
+    assert "You are Admin" in body
+    people_tile = '"text": "3"'  # Priya (admin), Sam, Alex
+    assert people_tile in body
+
+    saved = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["team_setup"]
+    assert saved["compliance"] == [{"aad": "aad-2", "name": "Sam Lee"}]
+    assert saved["owners"] == [{"aad": "aad-3", "name": "Alex Chen"}]
+    assert saved["viewers"] == [] and saved["default_role"] == "viewer"
+    assert saved["reminders"] == ["30", "7"] and saved["digest"] == "friday"
+    assert saved["privacy"] == "public" and saved["welcome"] is False
+    assert saved["admins"][0]["name"] == "Priya Sharma" and saved["finished_at"]
+
+
+def test_control_panel_buttons(team):
+    fourteen = press(full_setup(), "🚀 Finish setup")
+    soon = press(fourteen, "📊 Compliance report")
+    assert "Compliance report is coming in a later gaic.now update." in texts(soon)
+    assert title(soon) == "Your AI compliance hub"
+    assert title(press(fourteen, "📜 AI policy")) == "Your policy is written. Pro makes it happen."
+    people = press(fourteen, "👥 People and roles")
+    assert "setup · 3 of 4" in texts(people) and people["actions"][0]["title"] == "Next ➡️"
+
+
+def test_people_fall_back_to_just_you_when_graph_fails(db):
+    TeamsWorkspace.objects.create(tenant_id=TENANT, team_id="team-1", status="ready")
+    with patch("apps.teams_bot.onboarding.bot_api.graph", return_value=Members(status=403)):
+        eleven = press(trial_started(), "⚙️ Set up your team and channels")
+    compliance = next(b for b in eleven["body"] if b.get("id") == "compliance")
+    assert [c["title"] for c in compliance["choices"]] == ["@Priya Sharma (you)"]
 
 
 def test_unknown_regions_are_ignored(db):
