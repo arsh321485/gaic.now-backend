@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>14 · Setup complete</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700;800&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="screen.css">
+</head>
+<body style="background:#f5f5f5">
+<main class="stage">
+  <article class="tcard" aria-label="Setup complete">
+    <figure class="gimg">
+      <div class="zoombox">
+        <div class="gvz" id="viz">
+          <div class="gv" data-kind="panel">
+            <header class="vh">
+              <span class="vlogo"><span class="bx">g<i>ai</i>c<svg viewBox="-1.05 -1.05 2.1 2.1" aria-hidden="true"><path d="M0 -1C0.09 -0.36 0.36 -0.09 1 0C0.36 0.09 0.09 0.36 0 1C-0.09 0.36 -0.36 0.09 -1 0C-0.36 -0.09 -0.09 -0.36 0 -1Z" fill="currentColor"/></svg></span>.now</span>
+              <div class="vhk"><div class="k">Control panel</div><div class="o">Northwind Group · 4 Dec 2026</div></div>
+            </header>
+            <div class="vb">
+              <div class="row" style="gap:40px">
+                <div class="ring"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="42" fill="none" stroke="#e9ecf7" stroke-width="12"/><circle cx="50" cy="50" r="42" fill="none" stroke="#9aa3c7" stroke-width="12" stroke-linecap="round" stroke-dasharray="0 263.89"/></svg><div class="v"><div>–<small>compliant</small></div></div></div>
+                <div style="flex:1;min-width:0">
+                  <h1>Your AI compliance hub</h1>
+                  <div class="row" style="gap:12px;margin-top:14px;flex-wrap:wrap">
+                    <span class="pill" style="background:#9aa3c722;color:#9aa3c7"><span class="dot" style="background:#9aa3c7"></span>Not assessed</span>
+                    <span class="pill" style="background:#fff5d6;color:#8a5a00">Pro trial to 2026-12-18</span>
+                    <span class="pill" style="background:#e6eaff;color:#1a33cc">🏅 ISO 42001 0%</span>
+                  </div>
+                  <div class="row" style="gap:10px;margin-top:16px;flex-wrap:wrap;font-size:21px"><span class="rc">CN</span><span class="mute">1 law tracked</span></div>
+                </div>
+              </div>
+              <div class="sp"></div>
+              <div class="tiles">
+                <div class="tile"><div class="n">0</div><div class="l">AI systems</div><div class="s">0 high-risk</div></div>
+                <div class="tile"><div class="n">0</div><div class="l">Awaiting review</div><div class="s">all clear</div></div>
+                <div class="tile"><div class="n">1</div><div class="l">People</div><div class="s">with a role</div></div>
+                <div class="tile"><div class="n sm">None scheduled</div><div class="l">Next key date</div></div>
+              </div>
+              <div class="hr"></div>
+              <div class="grid2">
+                <div>
+                  <h3>Starter checklist · 0 of 3</h3>
+                  <ul class="list" style="gap:10px">
+                    <li class="li small"><span class="chk" style="width:26px;height:26px"></span><span>Check algorithm filing requirements</span></li>
+                    <li class="li small"><span class="chk" style="width:26px;height:26px"></span><span>Label AI-generated content</span></li>
+                    <li class="li small"><span class="chk" style="width:26px;height:26px"></span><span>Run security assessments for public generative AI</span></li>
+                  </ul>
+                </div>
+                <div><h3>Waiting for review</h3><p class="small mute">Nothing waiting. 🎉</p></div>
+              </div>
+            </div>
+            <footer class="vf"><span><span class="gn">g<i class="gai">ai</i>c.now</span> · Get AI Compliant Now</span><span>You are Admin</span></footer>
+          </div>
+        </div>
+      </div>
+      <figcaption>Image</figcaption>
+    </figure>
+    <div class="acts">
+      <span class="bt pri">➕ Register AI system</span>
+      <span class="bt">👥 People and roles</span>
+      <span class="bt">🗺️ Region briefing</span>
+      <span class="bt">📊 Compliance report</span>
+      <span class="bt">⚙️ Settings</span>
+    </div>
+    <div class="acts">
+      <span class="bt">🏅 ISO 42001 readiness</span>
+      <span class="bt">🌍 Region reports</span>
+      <span class="bt">📜 AI policy</span>
+      <span class="bt">✅ Starter checklist</span>
+      <span class="bt">📋 My tasks</span>
+    </div>
+  </article>
+</main>
+<script>
+function fit() {
+  const box = document.querySelector('.zoombox');
+  const viz = document.getElementById('viz');
+  viz.style.zoom = '1';
+  const natural = viz.offsetHeight;
+  const z = box.clientWidth / 1000;
+  viz.style.zoom = String(z);
+  box.style.height = Math.ceil(natural * z) + 'px';
+}
+fit();
+addEventListener('resize', fit);
+</script>
+</body>
+</html>

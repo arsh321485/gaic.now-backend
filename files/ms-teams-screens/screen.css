@@ -21,23 +21,8 @@ h1,h2,h3{font-family:Outfit,system-ui,sans-serif;letter-spacing:-.02em;margin:0}
 }
 .gn .gai,.gai{color:var(--mint);font-style:normal}
 
-/* hop bar: folder navigation, not part of the product UI */
-.hop{
-  position:sticky;top:0;z-index:5;
-  display:flex;align-items:center;gap:12px;flex-wrap:wrap;
-  padding:8px 14px;background:#0d1433;color:#fff;
-  font:600 13px/1.3 Inter,sans-serif;
-}
-.hop a{text-decoration:none;color:#dfe5ff}
-.hop a.brand{font:800 15px Outfit,sans-serif;color:#fff;margin-right:4px}
-.hop nav{display:flex;gap:4px;flex-wrap:wrap;margin-left:auto}
-.hop nav a{
-  padding:6px 10px;border-radius:99px;color:#c9d0f5;
-}
-.hop nav a[aria-current=page]{background:#fff;color:#0d1433}
-
 .stage{
-  min-height:calc(100vh - 46px);
+  min-height:100vh;
   display:flex;align-items:flex-start;justify-content:center;
   padding:28px 16px 48px;
 }
@@ -235,13 +220,35 @@ body.dim .stage{background:linear-gradient(180deg,#0d1433cc,#14227acc)}
 }
 .gv .vlogo .bx i{font-style:normal;color:var(--mint)}
 .gv .vlogo svg{position:absolute;right:-9px;top:-11px;width:20px;height:20px;color:var(--mint)}
+.gv .vhk{margin-left:auto;text-align:right;position:relative;z-index:1}
+.gv .vhk .k{font:700 17px/1 Inter,sans-serif;letter-spacing:.14em;text-transform:uppercase;color:#c9d2ff}
+.gv .vhk .o{font:600 23px/1.2 Inter,sans-serif;margin-top:8px;color:#fff}
 .gv .vb{padding:36px 44px 34px}
 .gv .vf{
   display:flex;justify-content:space-between;align-items:center;gap:20px;
   padding:16px 44px;background:var(--sky);color:var(--mute);font:500 18px/1.3 Inter,sans-serif;
 }
 .gv h1{font:800 46px/1.08 Outfit,sans-serif;margin:0;letter-spacing:-.5px;color:var(--ink)}
-.gv .row{display:flex;gap:20px;align-items:flex-start}
+.gv .row{display:flex;gap:28px;align-items:center}
+.gv .ring{flex:none;position:relative;width:210px;height:210px}
+.gv .ring svg{width:100%;height:100%;transform:rotate(-90deg)}
+.gv .ring .v{position:absolute;inset:0;display:grid;place-items:center;text-align:center;font:800 60px/1 Outfit,sans-serif}
+.gv .ring .v small{display:block;font:600 18px/1 Inter,sans-serif;color:var(--mute);margin-top:6px;letter-spacing:.06em;text-transform:uppercase}
+.gv .pill{display:inline-flex;align-items:center;gap:8px;border-radius:99px;padding:5px 15px 6px;font:700 20px/1.1 Inter,sans-serif;white-space:nowrap}
+.gv .dot{width:16px;height:16px;border-radius:50%;flex:none;display:inline-block}
+.gv .tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+.gv .tile{background:var(--sky);border-radius:20px;padding:18px 20px 16px;min-width:0}
+.gv .tile .n{font:800 44px/1 Outfit,sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gv .tile .n.sm{font-size:26px;line-height:1.15}
+.gv .tile .l{font:700 18px/1.2 Inter,sans-serif;color:var(--mute);text-transform:uppercase;letter-spacing:.06em;margin-top:8px}
+.gv .tile .s{font-size:19px;color:var(--mute);margin-top:4px}
+.gv .sp{height:30px}
+.gv .hr{height:2px;background:var(--line);margin:28px 0}
+.gv .grid2{display:grid;grid-template-columns:1fr 1fr;gap:26px 34px}
+.gv .chk{flex:none;width:30px;height:30px;border-radius:9px;border:3px solid #c3c9e4;display:grid;place-items:center}
+.gv .mute{color:var(--mute)}
+.gv .small{font-size:20px}
+.gv .vf .gn i{font-style:normal;color:var(--mint)}
 .gv .ic{
   flex:none;width:68px;height:68px;border-radius:20px;background:var(--sky);
   display:grid;place-items:center;font-size:38px;
@@ -283,8 +290,18 @@ body.dim .stage{background:linear-gradient(180deg,#0d1433cc,#14227acc)}
 .ms button[aria-pressed=true]{background:#e8ebfa;border-color:var(--teams);color:#4f52b2;font-weight:600}
 .form .fa{display:flex;gap:8px;padding:8px 16px 16px}
 .form .fa .bt{text-decoration:none}
+.chk2{display:flex;gap:8px;align-items:center;font-size:14.5px;font-weight:700}
+.chk2 input{width:18px;height:18px;accent-color:var(--teams);flex:none}
+.ncard{
+  width:min(560px,100%);background:#fff;border:1px solid #e0e0e0;border-radius:8px;
+  box-shadow:0 8px 28px #0d143314;padding:14px 16px 16px;
+}
+.ncard h2{color:var(--teams);font:800 18px/1.3 Inter,sans-serif;margin:0 0 8px;letter-spacing:0}
+.ncard .sec{font-size:15px;line-height:1.45;margin:8px 0;white-space:pre-line}
+.ncard .ctx{color:#616061;font-size:13px;margin-top:10px}
+.ms button small{font-weight:500;color:#616061}
+.ms button[aria-pressed=true] small{color:#4f52b2}
 
 @media(max-width:720px){
   .opts,.opts.two,.suplans{grid-template-columns:1fr}
-  .hop nav{margin-left:0}
 }

@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>12 · Setup 4 of 4</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700;800&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="screen.css">
+</head>
+<body style="background:#f5f5f5">
+<main class="stage">
+  <form class="form" action="13-setup-summary.html">
+    <div class="ft"><span class="gn">g<span class="gai">ai</span>c.now</span> setup · 4 of 4</div>
+    <div class="fi">
+      <div class="intro">🔔 How should <span class="gn">g<span class="gai">ai</span>c.now</span> keep you posted?</div>
+      <div class="fl">
+        <span class="lb">⏰ Remind us before key legal dates</span>
+        <div class="ms" data-chips>
+          <button type="button" aria-pressed="true">30 days before</button>
+          <button type="button" aria-pressed="true">7 days before</button>
+          <button type="button" aria-pressed="true">1 day before</button>
+        </div>
+      </div>
+      <div class="fl">
+        <label for="digest">🗞️ Weekly digest in the governance channel</label>
+        <select id="digest">
+          <option selected>Monday</option>
+          <option>Tuesday</option>
+          <option>Wednesday</option>
+          <option>Thursday</option>
+          <option>Friday</option>
+          <option>No weekly digest</option>
+        </select>
+      </div>
+      <div class="fl">
+        <label for="privacy">🔒 Governance and reports channels</label>
+        <select id="privacy">
+          <option selected>Private (invited people only)</option>
+          <option>Public (anyone can join)</option>
+        </select>
+      </div>
+      <label class="chk2"><input type="checkbox" checked>👋 Send everyone a welcome message when setup finishes</label>
+    </div>
+    <div class="fa"><button class="bt pri" type="submit">Review ✅</button></div>
+  </form>
+</main>
+<script>
+document.querySelector('[data-chips]').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') === 'true' ? 'false' : 'true');
+});
+</script>
+</body>
+</html>
