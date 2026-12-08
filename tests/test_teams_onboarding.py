@@ -497,15 +497,103 @@ def test_finishing_setup_posts_the_three_welcome_cards_once(team, posts):
 
 def test_welcome_card_buttons_say_coming_soon(team, posts):
     card = onboarding.governance_welcome_card({"org": "Northwind Group"})
-    after = press(card, "📚 Regulation library")
+    after = press(card, "➕ Register AI system")
     assert "Welcome to your AI compliance hub!" in texts(after)
-    assert "Regulation library is coming in a later gaic.now update." in texts(after)
+    assert "Register AI system is coming in a later gaic.now update." in texts(after)
 
-    after = press(onboarding.alerts_welcome_card({}), "⏰ Upcoming deadlines")
-    assert "Upcoming deadlines is coming" in texts(after)
+    after = press(onboarding.reports_welcome_card({}), "📊 Compliance report")
+    assert "Compliance report is coming" in texts(after)
 
 
 def test_no_dashboard_channel_means_no_posts_but_setup_still_finishes(team, posts):
     fourteen = press(full_setup(), "🚀 Finish setup")
     assert title(fourteen) == "Your AI compliance hub"
     posts.assert_not_called()
+
+
+# --- regulation library (screens 18, 28, 29, 30) ---------------------------------------
+
+
+def library_state(regions=("cn",)):
+    return {"org": "Northwind Group", "regions": list(regions)}
+
+
+def test_control_panel_opens_region_briefing(team):
+    fourteen = press(full_setup(), "🚀 Finish setup")
+    eighteen = press(fourteen, "🗺️ Region briefing")
+    assert title(eighteen) == "What applies where you operate"
+    body = texts(eighteen)
+    assert "gaic.now tracks 1 law across 1 region, and what to do first." in body
+    assert "**China AI rules** · ✅ In force" in body
+    assert "☐ Check algorithm filing requirements" in body
+    assert [a["title"] for a in eighteen["actions"]] == [
+        "✅ Start checklist",
+        "📚 Regulation library",
+        "⏰ Deadlines",
+    ]
+
+
+def test_region_briefing_says_which_regions_are_not_in_the_library_yet():
+    card = onboarding.region_briefing_card(library_state(["cn", "in", "eu"]))
+    assert "tracks 1 law across 1 region" in texts(card)
+    assert "Laws for India, European Union are being added" in texts(card)
+
+
+def test_start_checklist_is_coming_soon(db):
+    after = press(onboarding.region_briefing_card(library_state()), "✅ Start checklist")
+    assert title(after) == "What applies where you operate"
+    assert "Start checklist is coming in a later gaic.now update." in texts(after)
+
+
+def test_library_lists_laws_and_opens_the_detail(db):
+    welcome = onboarding.governance_welcome_card(library_state())
+    library = press(welcome, "📚 Regulation library")
+    assert title(library) == "Regulation library (1)"
+    assert "✅ **China AI rules** – CN China · `cn-genai-measures`" in texts(library)
+    assert "✅ in force · ⏳ phasing in · 📝 draft · 💡 proposed · 🤝 voluntary" in texts(library)
+    assert [a["title"] for a in library["actions"]] == ["🇨🇳 China AI rules"]
+
+    detail = press(library, "🇨🇳 China AI rules")
+    assert title(detail) == "CN · China AI rules"
+    body = texts(detail)
+    assert "Cyberspace Administration of China (CAC)" in body
+    assert "PIPL fines up to RMB 50m" in body
+    assert "📅 2023-08-15 – Interim Measures for Generative AI Services" in body
+    assert "**Obligations (6)** · mapped to ISO/IEC 42001" in body
+    assert "PIPL Art. 24, 55: Transparent and fair automated decisions" in body
+    assert "→ ISO A.7.3, A.7.5, 6.1.4" in body
+
+    back = press(detail, "📚 Regulation library")
+    assert title(back) == "Regulation library (1)"
+
+
+def test_library_for_regions_without_laws_yet():
+    card = onboarding.regulation_library_card(library_state(["in"]))
+    assert title(card) == "Regulation library (0)"
+    assert "No laws for your regions yet." in texts(card)
+    assert "Laws for India are being added" in texts(card)
+    assert card["actions"] == []
+
+
+def test_unknown_law_code_is_ignored(db):
+    library = onboarding.regulation_library_card(library_state())
+    action = library["actions"][0]
+    action["data"]["law"] = "not-a-law"
+    detail = press(library, "🇨🇳 China AI rules")
+    assert title(detail) == "CN · China AI rules"
+
+
+def test_no_deadlines_in_the_next_year(db):
+    card = press(onboarding.alerts_welcome_card(library_state()), "⏰ Upcoming deadlines")
+    assert "📭 No dated milestones in the next 365 days for your systems." in texts(card)
+
+
+def test_upcoming_deadlines_are_listed_in_date_order():
+    from datetime import date
+
+    with patch("apps.teams_bot.onboarding.timezone.localdate", return_value=date(2025, 6, 1)):
+        card = onboarding.deadlines_card(library_state())
+    body = texts(card)
+    assert "Upcoming deadlines" in body
+    assert body.index("2025-09-01") < body.index("2026-01-01")
+    assert "2023-08-15" not in body  # already past

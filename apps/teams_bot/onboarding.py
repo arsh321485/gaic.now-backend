@@ -24,7 +24,7 @@ from datetime import timedelta
 from django.conf import settings
 from django.utils import timezone
 
-from . import bot_api
+from . import bot_api, regulations
 from .models import TeamsWorkspace
 
 logger = logging.getLogger(__name__)
@@ -749,14 +749,8 @@ TEAM_DEFAULTS = {
     "privacy": "private",
     "welcome": True,
 }
-# Region starter checklists for the control panel (screen 14).
-CHECKLISTS = {
-    "cn": [
-        "Check algorithm filing requirements",
-        "Label AI-generated content",
-        "Run security assessments for public generative AI",
-    ],
-}
+# Region starter checklists (control panel, region briefing) live with the library.
+CHECKLISTS = regulations.FIRST_STEPS
 # Buttons for features that are not built yet: pressing one shows a note.
 COMING_SOON_NOTE = "🚧 {feature} is coming in a later gaic.now update."
 
@@ -1134,7 +1128,7 @@ def control_panel_card(state, error=None):
         [
             {**_soon("➕ Register AI system", 14, state), "style": "positive"},
             _go("👥 People and roles", 11, {**state, "review": False}, keep_inputs=False),
-            _soon("🗺️ Region briefing", 14, state),
+            _go("🗺️ Region briefing", 18, state, keep_inputs=False),
             _soon("📊 Compliance report", 14, state),
             _soon("⚙️ Settings", 14, state),
         ],
@@ -1192,7 +1186,7 @@ def governance_welcome_card(state, error=None):
         [
             {**_soon("➕ Register AI system", 15, state), "style": "positive"},
             _soon("📊 Compliance report", 15, state),
-            _soon("📚 Regulation library", 15, state),
+            _go("📚 Regulation library", 28, state, keep_inputs=False),
         ],
         error,
         state,
@@ -1207,7 +1201,7 @@ def alerts_welcome_card(state, error=None):
             _notice(state),
             _error(error),
         ],
-        [_soon("⏰ Upcoming deadlines", 16, state)],
+        [_go("⏰ Upcoming deadlines", 30, state, keep_inputs=False)],
     )
 
 
@@ -1256,6 +1250,236 @@ def _in_background(fn, *args):
     threading.Thread(target=fn, args=args, daemon=True).start()
 
 
+# --- regulation library (screens 18, 28, 29, 30) ----------------------------------------
+# Content comes from apps.teams_bot.regulations (only China is in the design so far).
+
+
+def _org_regions(state):
+    return [r for r in state.get("regions") or [] if r in REGION_NAMES]
+
+
+def _region_label(code):
+    short, name = REGION_NAMES[code].split(" ", 1)
+    return short, name
+
+
+def _header(state, right=""):
+    return {
+        "type": "Container",
+        "style": "emphasis",
+        "bleed": True,
+        "items": [
+            {
+                "type": "ColumnSet",
+                "columns": [
+                    {
+                        "type": "Column",
+                        "width": "stretch",
+                        "items": [_text("**gaic.now**", size="Medium", color="Accent")],
+                    },
+                    {
+                        "type": "Column",
+                        "width": "auto",
+                        "items": [
+                            _text(
+                                right or state.get("org") or "",
+                                weight="Bolder",
+                                horizontalAlignment="Right",
+                            )
+                        ],
+                    },
+                ],
+            }
+        ],
+    }
+
+
+def _missing_regions_note(regions):
+    missing = [r for r in regions if not regulations.laws_for([r])]
+    if not missing:
+        return None
+    names = ", ".join(_region_label(r)[1] for r in missing)
+    return _text(
+        f"📥 Laws for {names} are being added to the gaic.now library.",
+        isSubtle=True,
+        size="Small",
+        spacing="Medium",
+    )
+
+
+def region_briefing_card(state, error=None):
+    """Screen 18: what applies where you operate."""
+    regions = _org_regions(state)
+    laws = regulations.laws_for(regions)
+    covered = sorted({law["region"] for law in laws}, key=regions.index)
+    body = [
+        _header(state),
+        _title("What applies where you operate"),
+        _text(
+            f"gaic.now tracks {len(laws)} law{'s' if len(laws) != 1 else ''} across "
+            f"{len(covered)} region{'s' if len(covered) != 1 else ''}, and what to do first.",
+            isSubtle=True,
+            spacing="Small",
+        ),
+    ]
+    for region in covered:
+        short, name = _region_label(region)
+        region_laws = regulations.laws_for([region])
+        body.append(
+            {
+                "type": "Container",
+                "style": "emphasis",
+                "spacing": "Large",
+                "items": [
+                    {
+                        "type": "ColumnSet",
+                        "columns": [
+                            {
+                                "type": "Column",
+                                "width": "stretch",
+                                "items": [_text(f"**{short}** {name}", size="Medium")],
+                            },
+                            {
+                                "type": "Column",
+                                "width": "auto",
+                                "items": [
+                                    _text(
+                                        f"{len(region_laws)} law"
+                                        f"{'s' if len(region_laws) != 1 else ''}",
+                                        isSubtle=True,
+                                    )
+                                ],
+                            },
+                        ],
+                    },
+                    *[
+                        _text(
+                            f"**{law['name']}** · {' '.join(regulations.STATUS[law['status']])}",
+                            spacing="Small",
+                        )
+                        for law in region_laws
+                    ],
+                    _text("First steps", weight="Bolder", spacing="Medium"),
+                    _text(
+                        "\n".join(f"☐ {step}" for step in CHECKLISTS.get(region, [])),
+                        spacing="Small",
+                    ),
+                ],
+            }
+        )
+    body.append(_missing_regions_note(regions))
+    return _plain_card(
+        body,
+        [
+            {**_soon("✅ Start checklist", 18, state), "style": "positive"},
+            _go("📚 Regulation library", 28, state, keep_inputs=False),
+            _go("⏰ Deadlines", 30, state, keep_inputs=False),
+        ],
+        error,
+        state,
+    )
+
+
+def regulation_library_card(state, error=None):
+    """Screen 28: the laws for the organisation's regions."""
+    regions = _org_regions(state)
+    laws = regulations.laws_for(regions)
+    lines = []
+    for law in laws:
+        short, name = _region_label(law["region"])
+        icon = regulations.STATUS[law["status"]][0]
+        lines.append(f"{icon} **{law['name']}** – {short} {name} · `{law['code']}`")
+    legend = " · ".join(f"{icon} {label.lower()}" for icon, label in regulations.STATUS.values())
+    body = [
+        {
+            "type": "ColumnSet",
+            "columns": [
+                {"type": "Column", "width": "auto", "items": [_text("📚", size="ExtraLarge")]},
+                {
+                    "type": "Column",
+                    "width": "stretch",
+                    "verticalContentAlignment": "Center",
+                    "items": [_title(f"Regulation library ({len(laws)})")],
+                },
+            ],
+        },
+        _text("\n\n".join(lines) or "No laws for your regions yet.", spacing="Medium"),
+        _missing_regions_note(regions),
+        _text(legend, size="Small", isSubtle=True, spacing="Medium"),
+    ]
+    flags = {code: flag for code, _, flag, _ in REGIONS}
+    return _plain_card(
+        body,
+        [
+            _go(
+                f"{flags[law['region']]} {law['name']}",
+                29,
+                state,
+                keep_inputs=False,
+                law=law["code"],
+            )
+            for law in laws
+        ],
+        error,
+        state,
+    )
+
+
+def regulation_detail_card(state, error=None):
+    """Screen 29: one law: summary, regulator, status, penalties, dates, obligations."""
+    law = regulations.BY_CODE.get(state.get("law", "")) or regulations.REGULATIONS[0]
+    short, _ = _region_label(law["region"])
+    dates = "\n".join(f"📅 {day} – {what}" for day, what in law["key_dates"])
+    obligations = "\n\n".join(
+        f"🔹 {refs}: {text} → {iso}" for refs, text, iso in law["obligations"]
+    )
+    body = [
+        _header(state),
+        _title(f"{short} · {law['name']}"),
+        _text(law["summary"], spacing="Medium"),
+        {
+            "type": "FactSet",
+            "spacing": "Medium",
+            "facts": [
+                {"title": "Regulator", "value": law["regulator"]},
+                {"title": "Status", "value": law["status"]},
+                {"title": "Penalties", "value": law["penalties"]},
+            ],
+        },
+        _text("Key dates", weight="Bolder", spacing="Medium"),
+        _text(dates, spacing="Small"),
+        _text(
+            f"**Obligations ({len(law['obligations'])})** · mapped to ISO/IEC 42001",
+            spacing="Medium",
+        ),
+        _text(obligations, spacing="Small"),
+    ]
+    return _plain_card(
+        body,
+        [_go("📚 Regulation library", 28, state, keep_inputs=False)],
+        error,
+        state,
+    )
+
+
+def deadlines_card(state, error=None):
+    """Screen 30: dated milestones in the next 365 days for the organisation's laws."""
+    today = timezone.localdate()
+    horizon = today + timedelta(days=365)
+    upcoming = sorted(
+        (day, law["name"], what)
+        for law in regulations.laws_for(_org_regions(state))
+        for day, what in law["key_dates"]
+        if today.isoformat() <= day <= horizon.isoformat()
+    )
+    if upcoming:
+        lines = "\n".join(f"📅 {day} – **{name}**: {what}" for day, name, what in upcoming)
+        body = [_text("⏰ Upcoming deadlines", size="Large", weight="Bolder"), _text(lines)]
+    else:
+        body = [_text("📭 No dated milestones in the next 365 days for your systems.")]
+    return _card([*body, _notice(state), _error(error)], [])
+
+
 SCREENS = {
     1: permissions_card,
     2: regions_plan_card,
@@ -1274,9 +1498,13 @@ SCREENS = {
     15: governance_welcome_card,
     16: alerts_welcome_card,
     17: reports_welcome_card,
+    18: region_briefing_card,
+    28: regulation_library_card,
+    29: regulation_detail_card,
+    30: deadlines_card,
 }
 # Screens whose "coming soon" buttons re-show the same card with a note.
-SOON_SCREENS = {10, 14, 15, 16, 17}
+SOON_SCREENS = {10, 14, 15, 16, 17, 18}
 
 
 def first_card():
@@ -1422,6 +1650,8 @@ def handle_action(activity):
 
     state.pop("agree", None)  # terms must be accepted on each screen that asks for them
     _merge_inputs(state, data)
+    if data.get("law") in regulations.BY_CODE:  # a law button in the regulation library
+        state["law"] = data["law"]
 
     target = data.get("to", 1)
     if action.get("verb") != VERB:
