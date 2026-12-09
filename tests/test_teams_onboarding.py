@@ -313,8 +313,8 @@ def test_start_trial_shows_trial_started_and_saves_end_date(team):
 
 
 def test_features_not_built_yet_say_coming_soon(team):
-    after = press(trial_started(), "➕ Register AI system")
-    assert "Register AI system is coming in a later gaic.now update." in texts(after)
+    after = press(trial_started(), "🏅 ISO 42001 readiness")
+    assert "ISO 42001 readiness is coming in a later gaic.now update." in texts(after)
     assert [a["title"] for a in after["actions"]][0] == "⚙️ Set up your team and channels"
 
 
@@ -497,9 +497,9 @@ def test_finishing_setup_posts_the_three_welcome_cards_once(team, posts):
 
 def test_welcome_card_buttons_say_coming_soon(team, posts):
     card = onboarding.governance_welcome_card({"org": "Northwind Group"})
-    after = press(card, "➕ Register AI system")
+    after = press(card, "📊 Compliance report")
     assert "Welcome to your AI compliance hub!" in texts(after)
-    assert "Register AI system is coming in a later gaic.now update." in texts(after)
+    assert "Compliance report is coming in a later gaic.now update." in texts(after)
 
     after = press(onboarding.reports_welcome_card({}), "📊 Compliance report")
     assert "Compliance report is coming" in texts(after)
@@ -597,3 +597,153 @@ def test_upcoming_deadlines_are_listed_in_date_order():
     assert "Upcoming deadlines" in body
     assert body.index("2025-09-01") < body.index("2026-01-01")
     assert "2023-08-15" not in body  # already past
+
+
+# --- AI systems (screens 19, 20, 24) ----------------------------------------------------
+
+
+def system_state():
+    return {"org": "Northwind Group", "regions": ["cn", "in"], "size": "1000+"}
+
+
+def register(card=None, **inputs):
+    card = card or onboarding.governance_welcome_card(system_state())
+    return press(card, "➕ Register AI system", **inputs)
+
+
+def assess(nineteen, **inputs):
+    answers = {
+        "sys_name": "CV Screening Assistant",
+        "sys_purpose": "Ranks job applicants for recruiters",
+        "sys_owner": "aad-2",
+        "sys_role": "deployer",
+        "sys_regions": "cn",
+        "sys_decisions": "employment",
+        "sys_traits": "personal_data,chats",
+        "sys_size": "medium",
+        "sys_public": "false",
+        **inputs,
+    }
+    return press(nineteen, "Assess 🚀", **answers)
+
+
+def test_register_form_is_prefilled_from_setup(team):
+    nineteen = register()
+    assert "New AI system" in texts(nineteen)
+    inputs = {b["id"]: b for b in nineteen["body"] if "id" in b}
+    assert list(inputs) == [
+        "sys_name",
+        "sys_purpose",
+        "sys_owner",
+        "sys_role",
+        "sys_regions",
+        "sys_decisions",
+        "sys_traits",
+        "sys_size",
+        "sys_public",
+    ]
+    assert inputs["sys_name"]["value"] == ""
+    assert inputs["sys_owner"]["value"] == "aad-1"  # whoever registers it
+    assert [c["title"] for c in inputs["sys_owner"]["choices"]] == [
+        "Priya Sharma",
+        "Sam Lee",
+        "Alex Chen",
+    ]
+    assert inputs["sys_regions"]["value"] == "cn,in"
+    assert len(inputs["sys_regions"]["choices"]) == 18
+    assert len(inputs["sys_decisions"]["choices"]) == 12
+    assert len(inputs["sys_traits"]["choices"]) == 17
+    assert inputs["sys_size"]["value"] == "large" and inputs["sys_role"]["value"] == "deployer"
+    assert [a["title"] for a in nineteen["actions"]] == ["Assess 🚀"]
+
+
+def test_register_buttons_on_trial_and_control_panel_open_the_form(team):
+    assert "New AI system" in texts(press(trial_started(), "➕ Register AI system"))
+    fourteen = press(full_setup(), "🚀 Finish setup")
+    assert "New AI system" in texts(press(fourteen, "➕ Register AI system"))
+
+
+def test_register_needs_a_name_and_a_region(team):
+    again = assess(register(), sys_name=" ")
+    assert "New AI system" in texts(again) and "Enter the system name." in texts(again)
+    again = assess(register(), sys_regions="")
+    assert "Pick at least one region." in texts(again)
+    assert "systems" not in TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding
+
+
+def test_assess_saves_the_system_and_shows_the_assessment(team):
+    twenty = assess(register())
+    body = texts(twenty)
+    assert title(twenty) == "CV Screening Assistant"
+    assert "Northwind Group" in body and "✓ Registered" in body
+    assert "Highest tier: Limited risk · 🔴 At risk" in body
+    assert "Assessed against 2 laws in its regions" in body
+    # Only the China obligations for these traits (chats, personal data), as in the design.
+    assert "**GenAI Measures Art. 9-10, 15**  User agreements" in body
+    assert "**PIPL Art. 24, 55**" in body
+    assert "Algorithm filing" not in body
+    assert "**Cl. 4**  Context of the organisation" in body and "and 14 more" in body
+    assert [a["title"] for a in twenty["actions"]] == [
+        "🧾 Record evidence",
+        "🎯 Gaps",
+        "📊 Report",
+    ]
+
+    [system] = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["systems"]
+    assert system["name"] == "CV Screening Assistant" and system["regions"] == ["cn"]
+    assert system["owner"] == "aad-2" and system["owner_name"] == "Sam Lee"
+    assert system["traits"] == ["personal_data", "chats"]
+    assert system["decisions"] == ["employment"] and system["public"] is False
+    assert system["registered_by"]["name"] == "Priya Sharma" and system["registered_at"]
+
+
+def test_pressing_assess_again_updates_the_same_system(team):
+    nineteen = register()
+    assess(nineteen)
+    assess(nineteen, sys_name="CV Screener v2")
+    systems = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["systems"]
+    assert [s["name"] for s in systems] == ["CV Screener v2"]
+
+    assess(register())  # a new form is a new system
+    assert len(TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["systems"]) == 2
+
+
+def test_assessment_flags_prohibited_practices_and_regions_without_laws(team):
+    twenty = assess(register(), sys_regions="cn,eu", sys_traits="social_scoring")
+    body = texts(twenty)
+    assert "Highest tier: ⛔ Possibly prohibited" in body
+    assert "⛔ Flagged: Social scoring of people." in body
+    assert "Laws for European Union are being added" in body
+    assert "No obligations for this system's traits." in body
+
+
+def test_owner_must_be_a_team_member(team):
+    assess(register(), sys_owner="someone-else")
+    [system] = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["systems"]
+    assert system["owner"] == "aad-1"
+
+
+def test_gaps_show_the_next_best_actions(team):
+    twentyfour = press(assess(register()), "🎯 Gaps")
+    assert title(twentyfour) == "🎯 Next best actions"
+    body = texts(twentyfour)
+    assert (
+        "**1** ⚖️ **Algorithmic / fundamental-rights impact assessment** (IMP-01) – "
+        "CV Screening Assistant"
+    ) in body
+    assert "closes 4 obligation(s): China AI rules, ISO/IEC 42001" in body
+    assert "(GOV-01) – Organisation-wide" in body
+    assert "and 8 more" in body
+    assert [a["title"] for a in twentyfour["actions"]] == [
+        "📋 Work through them",
+        "📊 Compliance report",
+    ]
+    soon = press(twentyfour, "📋 Work through them")
+    assert title(soon) == "🎯 Next best actions"
+    assert "Work through them is coming in a later gaic.now update." in texts(soon)
+
+
+def test_actions_without_china_only_close_iso_obligations(team):
+    body = texts(press(assess(register(), sys_regions="eu"), "🎯 Gaps"))
+    assert "China AI rules" not in body
+    assert "closes 2 obligation(s): ISO/IEC 42001" in body

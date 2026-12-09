@@ -19,6 +19,7 @@ answers are stored so it can.
 import json
 import logging
 import threading
+import uuid
 from datetime import timedelta
 
 from django.conf import settings
@@ -868,7 +869,7 @@ def trial_started_card(state, error=None):
         ],
         [
             _go("⚙️ Set up your team and channels", 11, state, primary=True, keep_inputs=False),
-            _soon("➕ Register AI system", 10, state),
+            _go("➕ Register AI system", 19, state, keep_inputs=False),
             _soon("🏅 ISO 42001 readiness", 10, state),
         ],
         error,
@@ -1126,7 +1127,7 @@ def control_panel_card(state, error=None):
     return _card(
         body,
         [
-            {**_soon("➕ Register AI system", 14, state), "style": "positive"},
+            _go("➕ Register AI system", 19, state, primary=True, keep_inputs=False),
             _go("👥 People and roles", 11, {**state, "review": False}, keep_inputs=False),
             _go("🗺️ Region briefing", 18, state, keep_inputs=False),
             _soon("📊 Compliance report", 14, state),
@@ -1184,7 +1185,7 @@ def governance_welcome_card(state, error=None):
             _text(steps, spacing="Medium"),
         ],
         [
-            {**_soon("➕ Register AI system", 15, state), "style": "positive"},
+            _go("➕ Register AI system", 19, state, primary=True, keep_inputs=False),
             _soon("📊 Compliance report", 15, state),
             _go("📚 Regulation library", 28, state, keep_inputs=False),
         ],
@@ -1431,7 +1432,7 @@ def regulation_detail_card(state, error=None):
     short, _ = _region_label(law["region"])
     dates = "\n".join(f"📅 {day} – {what}" for day, what in law["key_dates"])
     obligations = "\n\n".join(
-        f"🔹 {refs}: {text} → {iso}" for refs, text, iso in law["obligations"]
+        f"🔹 {refs}: {text} → {iso}" for refs, text, iso, _ in law["obligations"]
     )
     body = [
         _header(state),
@@ -1480,6 +1481,374 @@ def deadlines_card(state, error=None):
     return _card([*body, _notice(state), _error(error)], [])
 
 
+# --- AI systems: register, assessment, next best actions (screens 19, 20, 24) -----------
+# UI with the design's rules: obligations apply by the system's traits and the actions
+# list is fixed (regulations.ACTIONS). Compliance stays 0% until evidence (screen 21)
+# is built.
+
+SYSTEM_REGIONS = [
+    ("eu", "🇪🇺 European Union"),
+    ("uk", "🇬🇧 United Kingdom"),
+    ("us", "🇺🇸 United States (federal)"),
+    ("us-co", "🇺🇸 Colorado"),
+    ("us-ca", "🇺🇸 California"),
+    ("us-nyc", "🇺🇸 New York City"),
+    ("us-tx", "🇺🇸 Texas"),
+    ("us-il", "🇺🇸 Illinois"),
+    ("us-ut", "🇺🇸 Utah"),
+    ("cn", "🇨🇳 China"),
+    ("sg", "🇸🇬 Singapore"),
+    ("ca", "🇨🇦 Canada"),
+    ("in", "🇮🇳 India"),
+    ("jp", "🇯🇵 Japan"),
+    ("kr", "🇰🇷 South Korea"),
+    ("br", "🇧🇷 Brazil"),
+    ("sa", "🇸🇦 Saudi Arabia"),
+    ("ae", "🇦🇪 United Arab Emirates"),
+]
+SYSTEM_ROLES = [
+    ("deployer", "We use / deploy it (bought or licensed)"),
+    ("provider", "We build it / put it on the market"),
+    ("both", "Both"),
+]
+DECISIONS = [
+    ("employment", "💼 Hiring, promotion, workers"),
+    ("credit", "💳 Credit / lending"),
+    ("insurance", "☂️ Insurance"),
+    ("housing", "🏠 Housing"),
+    ("education", "🎓 Education / exams"),
+    ("healthcare", "🩺 Healthcare"),
+    ("legal", "⚖️ Legal services / justice"),
+    ("public_services", "🏛️ Public benefits / essential services"),
+    ("law_enforcement", "🚓 Law enforcement"),
+    ("migration", "🛂 Migration / border"),
+    ("infrastructure", "⚡ Critical infrastructure"),
+    ("biometric_cat", "🧬 Biometric identification / categorisation"),
+]
+TRAITS = [
+    ("personal_data", "🔒 Processes personal data"),
+    ("chats", "💬 Chats or interacts directly with people"),
+    ("generates", "🎨 Generates text, images, audio or video"),
+    ("deepfakes", "🎭 Creates realistic likenesses (deepfakes)"),
+    ("biometric_id", "🪪 Remote biometric identification"),
+    ("emotion", "😶 Emotion recognition"),
+    ("gpai", "🧠 General-purpose AI model (we provide it)"),
+    ("frontier", "🚀 Frontier-scale model (≥10^25–10^26 FLOP)"),
+    ("companion", "🫂 Companion / emotional-support chatbot"),
+    ("children", "🧒 Used by or about children"),
+    ("public_opinion", "📣 Public-opinion / social-mobilisation capability"),
+    ("million_users", "🌐 >1m monthly users"),
+    ("safety_component", "⚙️ Safety component of a regulated product"),
+    ("social_scoring", "⛔ Social scoring of people"),
+    ("manipulative", "⛔ Subliminal / manipulative techniques"),
+    ("face_scraping", "⛔ Untargeted face-image scraping"),
+    ("crime_prediction", "⛔ Predicting crime from profiling"),
+]
+PROHIBITED = {value for value, title in TRAITS if title.startswith("⛔")}
+SYSTEM_SIZES = [("small", "Under 50 staff"), ("medium", "50–999 staff"), ("large", "1,000+ staff")]
+# Setup's organisation size (screen 6) to the register form's.
+SIZE_FROM_SETUP = {"lt50": "small", "50-249": "medium", "250-999": "medium", "1000+": "large"}
+SYSTEM_FIELDS = (
+    "sys_id",
+    "sys_name",
+    "sys_purpose",
+    "sys_owner",
+    "sys_role",
+    "sys_regions",
+    "sys_decisions",
+    "sys_traits",
+    "sys_size",
+    "sys_public",
+)
+NEXT_ACTIONS_SHOWN = 4
+
+
+def _new_system(state):
+    """Start a register form: a fresh id, regions and size taken from setup."""
+    for key in SYSTEM_FIELDS:
+        state.pop(key, None)
+    system_regions = {value for value, _ in SYSTEM_REGIONS}
+    state.update(
+        sys_id=uuid.uuid4().hex,
+        sys_owner=state.get("aad", ""),
+        sys_role="deployer",
+        sys_regions=[r for r in state.get("regions", []) if r in system_regions],
+        sys_decisions=[],
+        sys_traits=[],
+        sys_size=SIZE_FROM_SETUP.get(state.get("size"), "medium"),
+        sys_public=state.get("sector") == "public",
+    )
+    return state
+
+
+def _system_traits(state):
+    """The system's traits, plus "provider" when the organisation builds it."""
+    traits = set(state.get("sys_traits", []))
+    if state.get("sys_role") in ("provider", "both"):
+        traits.add("provider")
+    return traits
+
+
+def _system_laws(state):
+    return regulations.laws_for(state.get("sys_regions", []))
+
+
+def register_system_card(state, error=None):
+    """Screen 19: register an AI system."""
+    if not state.get("sys_id"):
+        _new_system(state)
+    members = _team_members(state)
+    return _card(
+        [
+            _form_title("New AI system"),
+            _label("🤖 System name"),
+            _field(
+                "sys_name",
+                state.get("sys_name", ""),
+                placeholder="e.g. CV screening assistant",
+                max_length=80,
+            ),
+            _label("📝 What does it do?"),
+            _field(
+                "sys_purpose",
+                state.get("sys_purpose", ""),
+                multiline=True,
+                placeholder="Purpose, users, vendor/model",
+                max_length=1000,
+            ),
+            _label("👤 Business owner"),
+            _choice("sys_owner", list(members.items()), state.get("sys_owner", "")),
+            _label("🏗️ Your role for this system"),
+            _choice("sys_role", SYSTEM_ROLES, state["sys_role"]),
+            _label("🌍 Where is it used, or whose people does it affect?"),
+            _choice(
+                "sys_regions",
+                SYSTEM_REGIONS,
+                state["sys_regions"],
+                multi=True,
+                placeholder="Pick one or more regions",
+            ),
+            _label("⚖️ Does it make or influence decisions about…"),
+            _choice(
+                "sys_decisions",
+                DECISIONS,
+                state["sys_decisions"],
+                multi=True,
+                placeholder="None of these",
+            ),
+            _label("🔎 Characteristics"),
+            _choice(
+                "sys_traits", TRAITS, state["sys_traits"], multi=True, placeholder="None of these"
+            ),
+            _label("🏢 Organisation size"),
+            _choice("sys_size", SYSTEM_SIZES, state["sys_size"]),
+            {
+                "type": "Input.Toggle",
+                "id": "sys_public",
+                "title": "🏛️ We are a public-sector body",
+                "value": "true" if state.get("sys_public") else "false",
+                "valueOn": "true",
+                "valueOff": "false",
+                "spacing": "Medium",
+            },
+            _error(error),
+        ],
+        [_go("Assess 🚀", 20, state, primary=True)],
+    )
+
+
+def _assessment_block(name, tier, items, shown=2):
+    """One law (or ISO/IEC 42001) on the assessment: its tier, score and first items."""
+    lines = [f"**{ref}**  {text}" for ref, text in items[:shown]]
+    if len(items) > shown:
+        lines.append(f"and {len(items) - shown} more")
+    return {
+        "type": "Container",
+        "style": "emphasis",
+        "spacing": "Medium",
+        "items": [
+            {
+                "type": "ColumnSet",
+                "columns": [
+                    {
+                        "type": "Column",
+                        "width": "stretch",
+                        "items": [_text(f"**{name}** · {tier}")],
+                    },
+                    {
+                        "type": "Column",
+                        "width": "auto",
+                        "items": [_text("0%", weight="Bolder", color="Attention")],
+                    },
+                ],
+            },
+            _text(
+                "\n\n".join(lines) or "No obligations for this system's traits.",
+                size="Small",
+                spacing="Small",
+            ),
+        ],
+    }
+
+
+def system_assessment_card(state, error=None):
+    """Screen 20: the registered system, assessed against the laws in its regions."""
+    traits = _system_traits(state)
+    laws = _system_laws(state)
+    prohibited = [title[2:] for value, title in TRAITS if value in PROHIBITED & traits]
+    if prohibited:
+        highest = "⛔ Possibly prohibited"
+    elif laws:
+        highest = laws[0]["tier"]
+    else:
+        highest = "Not yet classified"
+    count = len(laws) + 1  # and ISO/IEC 42001
+    body = [
+        _header(state, "AI system assessment"),
+        _text(
+            f"{state.get('org') or 'Your organisation'} · {timezone.localdate():%d %b %Y} · "
+            "✓ Registered",
+            size="Small",
+            isSubtle=True,
+            horizontalAlignment="Right",
+            spacing="Small",
+        ),
+        {
+            "type": "ColumnSet",
+            "spacing": "Medium",
+            "columns": [
+                {
+                    "type": "Column",
+                    "width": "auto",
+                    "items": [
+                        _text("0%", size="ExtraLarge", weight="Bolder", color="Attention"),
+                        _text("compliant", size="Small", isSubtle=True, spacing="None"),
+                    ],
+                },
+                {
+                    "type": "Column",
+                    "width": "stretch",
+                    "verticalContentAlignment": "Center",
+                    "items": [
+                        _text(state.get("sys_name") or "AI system", size="Large", weight="Bolder"),
+                        _text(f"Highest tier: {highest} · 🔴 At risk", spacing="Small"),
+                    ],
+                },
+            ],
+        },
+        _text(
+            f"Assessed against {count} law{'s' if count != 1 else ''} in its regions",
+            isSubtle=True,
+            spacing="Medium",
+        ),
+    ]
+    if prohibited:
+        body.append(
+            _text(
+                f"⛔ Flagged: {', '.join(prohibited)}. Get legal advice before using this system.",
+                color="Attention",
+                spacing="Medium",
+            )
+        )
+    for law in laws:
+        obligations = regulations.obligations_for(law, traits)
+        body.append(
+            _assessment_block(
+                law["name"], law["tier"], [(refs, text) for refs, text, *_ in obligations]
+            )
+        )
+    body.append(_assessment_block(regulations.ISO_NAME, "Framework", regulations.ISO_42001))
+    missing = [
+        title.split(" ", 1)[1]
+        for value, title in SYSTEM_REGIONS
+        if value in state.get("sys_regions", []) and not regulations.laws_for([value])
+    ]
+    if missing:
+        body.append(
+            _text(
+                f"📥 Laws for {', '.join(missing)} are being added to the gaic.now library.",
+                isSubtle=True,
+                size="Small",
+                spacing="Medium",
+            )
+        )
+    return _plain_card(
+        body,
+        [
+            {**_soon("🧾 Record evidence", 20, state), "style": "positive"},
+            _go("🎯 Gaps", 24, state, keep_inputs=False),
+            _soon("📊 Report", 20, state),
+        ],
+        error,
+        state,
+    )
+
+
+def _next_actions(state):
+    """(icon, name, code, applies to, obligations closed, law names) for the system."""
+    names = {law["code"]: law["name"] for law in _system_laws(state)}
+    names["iso"] = regulations.ISO_NAME
+    system = state.get("sys_name") or "AI system"
+    actions = []
+    for icon, name, code, scope, closes in regulations.ACTIONS:
+        closed = {law: n for law, n in closes.items() if law in names}
+        if closed:
+            actions.append(
+                (
+                    icon,
+                    name,
+                    code,
+                    system if scope == "system" else "Organisation-wide",
+                    sum(closed.values()),
+                    [names[law] for law in names if law in closed],
+                )
+            )
+    return actions
+
+
+def next_actions_card(state, error=None):
+    """Screen 24: next best actions, the controls that close the most obligations."""
+    actions = _next_actions(state)
+    lines = [
+        f"**{number}** {icon} **{name}** ({code}) – {applies}\n\n"
+        f"closes {closes} obligation(s): {', '.join(laws)}"
+        for number, (icon, name, code, applies, closes, laws) in enumerate(
+            actions[:NEXT_ACTIONS_SHOWN], 1
+        )
+    ]
+    if len(actions) > NEXT_ACTIONS_SHOWN:
+        lines.append(f"and {len(actions) - NEXT_ACTIONS_SHOWN} more")
+    return _plain_card(
+        [
+            _header(state),
+            _title("🎯 Next best actions"),
+            _text("\n\n".join(lines), spacing="Medium"),
+        ],
+        [
+            {**_soon("📋 Work through them", 24, state), "style": "positive"},
+            _soon("📊 Compliance report", 24, state),
+        ],
+        error,
+        state,
+    )
+
+
+def _save_system(tenant_id, state):
+    """Add the registered system to the workspace, or update it (same id)."""
+    workspace = TeamsWorkspace.objects.filter(tenant_id=tenant_id).first()
+    if not workspace:
+        logger.warning("AI system registered for unknown tenant %s", tenant_id)
+        return
+    system = {
+        **{key.removeprefix("sys_"): state.get(key) for key in SYSTEM_FIELDS},
+        "owner_name": _team_members(state).get(state.get("sys_owner"), ""),
+        "registered_by": _person(state),
+        "registered_at": _now(),
+    }
+    systems = [s for s in workspace.onboarding.get("systems", []) if s.get("id") != system["id"]]
+    _save(tenant_id, state, systems=[*systems, system])
+
+
 SCREENS = {
     1: permissions_card,
     2: regions_plan_card,
@@ -1499,12 +1868,15 @@ SCREENS = {
     16: alerts_welcome_card,
     17: reports_welcome_card,
     18: region_briefing_card,
+    19: register_system_card,
+    20: system_assessment_card,
+    24: next_actions_card,
     28: regulation_library_card,
     29: regulation_detail_card,
     30: deadlines_card,
 }
 # Screens whose "coming soon" buttons re-show the same card with a note.
-SOON_SCREENS = {10, 14, 15, 16, 17, 18}
+SOON_SCREENS = {10, 14, 15, 16, 17, 18, 20, 24}
 
 
 def first_card():
@@ -1521,6 +1893,9 @@ MULTI_INPUTS = {
     "standards": {value for value, _ in STANDARDS},
     "tools": {value for value, _ in AI_TOOLS},
     "reminders": {value for value, _ in REMINDERS},
+    "sys_regions": {value for value, _ in SYSTEM_REGIONS},
+    "sys_decisions": {value for value, _ in DECISIONS},
+    "sys_traits": {value for value, _ in TRAITS},
 }
 # People pickers: values must be members of the organisation's team.
 PEOPLE_INPUTS = {key for key, *_ in PEOPLE_GROUPS}
@@ -1535,6 +1910,8 @@ CHOICE_INPUTS = {
     "default_role": {value for value, _ in ROLES},
     "digest": {value for value, _ in DIGEST_DAYS},
     "privacy": {value for value, _ in PRIVACY},
+    "sys_role": {value for value, _ in SYSTEM_ROLES},
+    "sys_size": {value for value, _ in SYSTEM_SIZES},
 }
 TEXT_INPUTS = {
     "email": 200,
@@ -1545,6 +1922,8 @@ TEXT_INPUTS = {
     "effective": 200,
     "entities": 2000,
     "other_tools": 500,
+    "sys_name": 80,
+    "sys_purpose": 1000,
 }
 # Saved on the workspace: what each part of onboarding produced.
 SIGNUP_FIELDS = ("regions", "plan", "email", "org")
@@ -1564,7 +1943,10 @@ def _merge_inputs(state, data):
                 state[key] = value
         elif key in TEXT_INPUTS:
             state[key] = str(value).strip()[: TEXT_INPUTS[key]]
-        elif key in ("agree", "welcome"):
+        elif key == "sys_owner":
+            if value in _team_members(state):
+                state[key] = value
+        elif key in ("agree", "welcome", "sys_public"):
             state[key] = value == "true"
     if "regions" in data:
         # Laws follow the regions: drop laws for regions no longer picked.
@@ -1574,6 +1956,8 @@ def _merge_inputs(state, data):
 
 def _source_screen(data):
     """Which form a button press came from, told apart by the inputs it sent."""
+    if "sys_name" in data:
+        return 19
     if "sector" in data:  # screen 6 also sends regions and org
         return 6
     if "owner" in data:
@@ -1601,6 +1985,10 @@ def _validate(state, data):
         6: [
             (not state.get("org"), "Enter your organisation name."),
             (not state.get("regions"), "Pick at least one region."),
+        ],
+        19: [
+            (not state.get("sys_name"), "Enter the system name."),
+            (not state.get("sys_regions"), "Pick at least one region."),
         ],
         7: [
             (
@@ -1694,6 +2082,11 @@ def handle_action(activity):
                 )
             if target == 8:
                 _save_policy(tenant_id, state)
+            source = _source_screen(data)
+            if target == 19 and source != 19:  # a "Register AI system" button: a new form
+                _new_system(state)
+            if target == 20 and source == 19:
+                _save_system(tenant_id, state)
             if target == 14:  # only "Finish setup" (screen 13) leads here
                 state.pop("review", None)
                 _save_team_setup(tenant_id, state)
