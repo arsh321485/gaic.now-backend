@@ -95,12 +95,13 @@ REGULATIONS = [
 
 BY_CODE = {law["code"]: law for law in REGULATIONS}
 
-# First steps per region (region briefing, control panel starter checklist).
+# First steps per region (region briefing, control panel, starter checklist), each with
+# the organisation-wide control that finishing it counts towards.
 FIRST_STEPS = {
     "cn": [
-        "Check algorithm filing requirements",
-        "Label AI-generated content",
-        "Run security assessments for public generative AI",
+        ("Check algorithm filing requirements", "REG-01"),
+        ("Label AI-generated content", "TRN-02"),
+        ("Run security assessments for public generative AI", "TST-02"),
     ],
 }
 
@@ -127,52 +128,56 @@ ISO_42001 = [
 ]
 ISO_NAME = "ISO/IEC 42001"
 
-# Controls that close obligations, in the order gaic.now suggests them (screen 24).
-# (icon, name, code, for one system or the whole organisation, obligations closed by law:
-# a law code or "iso").
+# Controls evidence is recorded against (screen 21): code, icon, name.
+CONTROLS = [
+    ("GOV-01", "🏛️", "AI governance structure & accountable owner"),
+    ("GOV-02", "📜", "AI policy & acceptable-use standard"),
+    ("GOV-03", "🎓", "AI literacy & staff training"),
+    ("INV-01", "🗂️", "AI system inventory"),
+    ("RSK-01", "🚦", "Risk classification"),
+    ("RSK-02", "⛔", "Prohibited-practice screening"),
+    ("RSK-03", "🛡️", "Risk management system"),
+    ("IMP-01", "⚖️", "Algorithmic / fundamental-rights impact assessment"),
+    ("DAT-01", "🧬", "Data governance & quality"),
+    ("DAT-02", "🔒", "Privacy & personal-data compliance"),
+    ("FAIR-01", "🎯", "Bias & fairness testing"),
+    ("TST-01", "🧪", "Pre-deployment testing & safety report"),
+    ("TST-02", "🔐", "Cybersecurity & robustness"),
+    ("DOC-01", "📘", "Technical documentation"),
+    ("DOC-02", "🧾", "Logging & record-keeping"),
+    ("TRN-01", "📢", "Transparency notice to users"),
+    ("TRN-02", "🏷️", "AI-generated content labelling"),
+    ("TRN-03", "🌐", "Public disclosure / transparency report"),
+    ("HUM-01", "🧑‍⚖️", "Human oversight & intervention"),
+    ("HUM-02", "🙋", "Contest, appeal & opt-out rights"),
+    ("MON-01", "📈", "Post-deployment monitoring"),
+    ("INC-01", "🚨", "Incident management & regulator reporting"),
+    ("REG-01", "🗳️", "Regulatory registration / filing"),
+    ("REG-02", "🏅", "Conformity assessment / third-party audit / certification"),
+    ("VEN-01", "🤝", "Third-party & vendor AI management"),
+    ("MS-01", "🧭", "AI management system scope & context"),
+    ("MS-02", "🎯", "AI objectives & change planning"),
+    ("MS-03", "🔍", "Internal audit of the AI management system"),
+    ("MS-04", "♻️", "Management review & corrective action"),
+]
+CONTROL = {code: (icon, name) for code, icon, name in CONTROLS}
+
+# Controls that close obligations, in the order gaic.now suggests them (screens 23, 24):
+# code, for one system or the whole organisation, obligations closed by law (a law code
+# or "iso").
 ACTIONS = [
-    (
-        "⚖️",
-        "Algorithmic / fundamental-rights impact assessment",
-        "IMP-01",
-        "system",
-        {"cn-genai-measures": 2, "iso": 2},
-    ),
-    ("📢", "Transparency notice to users", "TRN-01", "system", {"cn-genai-measures": 2, "iso": 1}),
-    ("🏛️", "AI governance structure & accountable owner", "GOV-01", "organisation", {"iso": 4}),
-    (
-        "🔒",
-        "Privacy & personal-data compliance",
-        "DAT-02",
-        "system",
-        {"cn-genai-measures": 1, "iso": 1},
-    ),
-    ("🗂️", "AI system record & technical documentation", "DOC-01", "system", {"iso": 3}),
-    (
-        "🧪",
-        "Testing, accuracy & bias evaluation",
-        "TST-01",
-        "system",
-        {"cn-genai-measures": 1, "iso": 2},
-    ),
-    ("👀", "Human oversight procedure", "HUM-01", "system", {"iso": 2}),
-    ("🏷️", "Label AI-generated content", "LAB-01", "system", {"cn-genai-measures": 1, "iso": 1}),
-    (
-        "🧾",
-        "Training-data quality & provenance records",
-        "DAT-01",
-        "system",
-        {"cn-genai-measures": 1, "iso": 2},
-    ),
-    (
-        "🚨",
-        "Incident & complaints handling",
-        "INC-01",
-        "organisation",
-        {"cn-genai-measures": 1, "iso": 2},
-    ),
-    ("🤝", "Supplier & third-party AI due diligence", "SUP-01", "organisation", {"iso": 2}),
-    ("🎓", "AI literacy & staff training", "LIT-01", "organisation", {"iso": 1}),
+    ("IMP-01", "system", {"cn-genai-measures": 2, "iso": 2}),
+    ("TRN-01", "system", {"cn-genai-measures": 2, "iso": 1}),
+    ("GOV-01", "organisation", {"iso": 4}),
+    ("DAT-02", "system", {"cn-genai-measures": 1, "iso": 1}),
+    ("INV-01", "organisation", {"iso": 3}),
+    ("TST-01", "system", {"cn-genai-measures": 1, "iso": 2}),
+    ("HUM-01", "system", {"iso": 2}),
+    ("TRN-02", "system", {"cn-genai-measures": 1, "iso": 1}),
+    ("DAT-01", "system", {"cn-genai-measures": 1, "iso": 2}),
+    ("INC-01", "organisation", {"cn-genai-measures": 1, "iso": 2}),
+    ("VEN-01", "organisation", {"iso": 2}),
+    ("GOV-03", "organisation", {"iso": 1}),
 ]
 
 

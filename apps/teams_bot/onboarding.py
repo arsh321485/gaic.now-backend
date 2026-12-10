@@ -1011,8 +1011,12 @@ def control_panel_card(state, error=None):
     people.discard("")
     regions = [r for r in state["regions"] if r in REGION_NAMES]
     laws = len(state.get("laws", regions))
-    checklist = [item for r in regions for item in CHECKLISTS.get(r, [])] or [
-        f"Map your AI systems to the {REGION_NAMES[r].split(' ', 1)[1]} AI rules" for r in regions
+    evidence = _evidence(state)
+    checklist = [
+        (step, _is_done(evidence, code)) for r in regions for step, code in CHECKLISTS.get(r, [])
+    ] or [
+        (f"Map your AI systems to the {REGION_NAMES[r].split(' ', 1)[1]} AI rules", False)
+        for r in regions
     ]
 
     def tile(number, label, sub=""):
@@ -1083,12 +1087,15 @@ def control_panel_card(state, error=None):
             ],
         },
         _text(
-            f"Starter checklist · 0 of {len(checklist)}",
+            f"Starter checklist · {sum(done for _, done in checklist)} of {len(checklist)}",
             weight="Bolder",
             spacing="Large",
             separator=True,
         ),
-        _text("\n".join(f"☐ {item}" for item in checklist), spacing="Small"),
+        _text(
+            "\n".join(f"{'☑' if done else '☐'} {step}" for step, done in checklist),
+            spacing="Small",
+        ),
         _text("Waiting for review", weight="Bolder", spacing="Medium"),
         _text("Nothing waiting. 🎉", isSubtle=True, spacing="Small"),
         _notice(state),
@@ -1119,8 +1126,8 @@ def control_panel_card(state, error=None):
                 _soon("🏅 ISO 42001 readiness", 14, state),
                 _soon("🌍 Region reports", 14, state),
                 _go("📜 AI policy", 8, state, keep_inputs=False),
-                _soon("✅ Starter checklist", 14, state),
-                _soon("📋 My tasks", 14, state),
+                _go("✅ Starter checklist", 27, state, keep_inputs=False),
+                _go("📋 My tasks", 23, state, keep_inputs=False),
             ],
         },
     ]
@@ -1362,7 +1369,7 @@ def region_briefing_card(state, error=None):
                     ],
                     _text("First steps", weight="Bolder", spacing="Medium"),
                     _text(
-                        "\n".join(f"☐ {step}" for step in CHECKLISTS.get(region, [])),
+                        "\n".join(f"☐ {step}" for step, _ in CHECKLISTS.get(region, [])),
                         spacing="Small",
                     ),
                 ],
@@ -1372,7 +1379,7 @@ def region_briefing_card(state, error=None):
     return _plain_card(
         body,
         [
-            {**_soon("✅ Start checklist", 18, state), "style": "positive"},
+            _go("✅ Start checklist", 27, state, primary=True, keep_inputs=False),
             _go("📚 Regulation library", 28, state, keep_inputs=False),
             _go("⏰ Deadlines", 30, state, keep_inputs=False),
         ],
@@ -1483,8 +1490,8 @@ def deadlines_card(state, error=None):
 
 # --- AI systems: register, assessment, next best actions (screens 19, 20, 24) -----------
 # UI with the design's rules: obligations apply by the system's traits and the actions
-# list is fixed (regulations.ACTIONS). Compliance stays 0% until evidence (screen 21)
-# is built.
+# list is fixed (regulations.ACTIONS). Compliance stays 0%: scoring evidence comes with
+# the compliance report.
 
 SYSTEM_REGIONS = [
     ("eu", "🇪🇺 European Union"),
@@ -1775,7 +1782,7 @@ def system_assessment_card(state, error=None):
     return _plain_card(
         body,
         [
-            {**_soon("🧾 Record evidence", 20, state), "style": "positive"},
+            _go("🧾 Record evidence", 21, state, primary=True, keep_inputs=False, scope="system"),
             _go("🎯 Gaps", 24, state, keep_inputs=False),
             _soon("📊 Report", 20, state),
         ],
@@ -1784,37 +1791,13 @@ def system_assessment_card(state, error=None):
     )
 
 
-def _next_actions(state):
-    """(icon, name, code, applies to, obligations closed, law names) for the system."""
-    names = {law["code"]: law["name"] for law in _system_laws(state)}
-    names["iso"] = regulations.ISO_NAME
-    system = state.get("sys_name") or "AI system"
-    actions = []
-    for icon, name, code, scope, closes in regulations.ACTIONS:
-        closed = {law: n for law, n in closes.items() if law in names}
-        if closed:
-            actions.append(
-                (
-                    icon,
-                    name,
-                    code,
-                    system if scope == "system" else "Organisation-wide",
-                    sum(closed.values()),
-                    [names[law] for law in names if law in closed],
-                )
-            )
-    return actions
-
-
 def next_actions_card(state, error=None):
     """Screen 24: next best actions, the controls that close the most obligations."""
     actions = _next_actions(state)
     lines = [
-        f"**{number}** {icon} **{name}** ({code}) – {applies}\n\n"
-        f"closes {closes} obligation(s): {', '.join(laws)}"
-        for number, (icon, name, code, applies, closes, laws) in enumerate(
-            actions[:NEXT_ACTIONS_SHOWN], 1
-        )
+        f"**{number}** {a['icon']} **{a['name']}** ({a['code']}) – {a['applies']}\n\n"
+        f"closes {a['closes']} obligation(s): {', '.join(a['laws'])}"
+        for number, a in enumerate(actions[:NEXT_ACTIONS_SHOWN], 1)
     ]
     if len(actions) > NEXT_ACTIONS_SHOWN:
         lines.append(f"and {len(actions) - NEXT_ACTIONS_SHOWN} more")
@@ -1825,7 +1808,7 @@ def next_actions_card(state, error=None):
             _text("\n\n".join(lines), spacing="Medium"),
         ],
         [
-            {**_soon("📋 Work through them", 24, state), "style": "positive"},
+            _go("📋 Work through them", 23, state, primary=True, keep_inputs=False),
             _soon("📊 Compliance report", 24, state),
         ],
         error,
@@ -1849,6 +1832,293 @@ def _save_system(tenant_id, state):
     _save(tenant_id, state, systems=[*systems, system])
 
 
+# --- evidence, tasks and the starter checklist (screens 21, 22, 23, 27) -----------------
+# Evidence is saved on the workspace (onboarding["evidence"]), one record per control and
+# system ("" for organisation-wide). A control marked implemented or not applicable is
+# done and leaves My tasks, Next best actions and the starter checklist.
+
+EVIDENCE_STATUS = [
+    ("implemented", "✅ Implemented", "implemented"),
+    ("partial", "🟨 Partly in place", "partly in place"),
+    ("planned", "🗓️ Planned", "planned"),
+    ("na", "➖ Not applicable", "not applicable"),
+]
+DONE_STATUS = {"implemented", "na"}
+SCOPES = ("system", "organisation")
+MY_TASKS_SHOWN = 5
+
+
+def _workspace(state):
+    return TeamsWorkspace.objects.filter(tenant_id=state.get("tenant", "")).first()
+
+
+def _evidence(state):
+    """{(control, system id or ""): record} recorded for the organisation."""
+    workspace = _workspace(state)
+    records = (workspace.onboarding if workspace else {}).get("evidence", [])
+    return {(r.get("control"), r.get("system", "")): r for r in records}
+
+
+def _evidence_for(state, scope):
+    """The system id evidence is recorded against ("" when organisation-wide)."""
+    return state.get("sys_id", "") if scope == "system" else ""
+
+
+def _is_done(evidence, code, system=""):
+    return evidence.get((code, system), {}).get("status") in DONE_STATUS
+
+
+def _with_latest_system(state):
+    """Without a system on the card (e.g. from the control panel), use the latest one."""
+    if not state.get("sys_id"):
+        workspace = _workspace(state)
+        systems = (workspace.onboarding if workspace else {}).get("systems", [])
+        if systems:
+            state.update({key: systems[-1].get(key.removeprefix("sys_")) for key in SYSTEM_FIELDS})
+    return state
+
+
+def _next_actions(state):
+    """The controls still to do for the system and the organisation, best first."""
+    names = {law["code"]: law["name"] for law in _system_laws(state)}
+    names["iso"] = regulations.ISO_NAME
+    evidence = _evidence(state)
+    actions = []
+    for code, scope, closes in regulations.ACTIONS:
+        closed = {law: n for law, n in closes.items() if law in names}
+        if scope == "system" and not state.get("sys_id"):
+            continue
+        if not closed or _is_done(evidence, code, _evidence_for(state, scope)):
+            continue
+        icon, name = regulations.CONTROL[code]
+        actions.append(
+            {
+                "code": code,
+                "icon": icon,
+                "name": name,
+                "scope": scope,
+                "applies": (state.get("sys_name") or "AI system")
+                if scope == "system"
+                else "Organisation-wide",
+                "closes": sum(closed.values()),
+                "laws": [names[law] for law in names if law in closed],
+            }
+        )
+    return actions
+
+
+def _start_evidence(state):
+    """Open the evidence form: the chosen control, with what was recorded before."""
+    if state.get("ev_control") not in regulations.CONTROL:
+        first = next((a for a in _next_actions(state) if a["scope"] == "system"), None)
+        state["ev_control"] = first["code"] if first else regulations.CONTROLS[0][0]
+    if state.get("ev_scope") not in SCOPES or not state.get("sys_id"):
+        state["ev_scope"] = "system" if state.get("sys_id") else "organisation"
+    before = _evidence(state).get((state["ev_control"], _evidence_for(state, state["ev_scope"])))
+    before = before or {}
+    state["ev_status"] = before.get("status", "implemented")
+    state["ev_link"] = before.get("link", "")
+    state["ev_note"] = before.get("note", "")
+    return state
+
+
+def _evidence_subject(state):
+    if state.get("ev_scope") == "system":
+        return state.get("sys_name") or "AI system"
+    return "your organisation"
+
+
+def record_evidence_card(state, error=None):
+    """Screen 21: record evidence for a control."""
+    if "ev_status" not in state:
+        _start_evidence(state)
+    return _card(
+        [
+            _form_title("Evidence"),
+            _text(f"For **{_evidence_subject(state)}**", spacing="Small"),
+            _label("🧩 Which control?"),
+            _choice(
+                "ev_control",
+                [(code, f"{icon} {name}") for code, icon, name in regulations.CONTROLS],
+                state["ev_control"],
+            ),
+            _label("📍 Status"),
+            _choice(
+                "ev_status",
+                [(value, title) for value, title, _ in EVIDENCE_STATUS],
+                state["ev_status"],
+            ),
+            _label("🔗 Link to the proof"),
+            _field("ev_link", state.get("ev_link", ""), placeholder="https://…", max_length=500),
+            _label("📝 Note"),
+            _field("ev_note", state.get("ev_note", ""), multiline=True, max_length=1000),
+            _error(error),
+        ],
+        [_go("Save ✅", 22, state, primary=True)],
+    )
+
+
+def evidence_saved_card(state, error=None):
+    """Screen 22: evidence saved."""
+    icon, name = regulations.CONTROL.get(state.get("ev_control"), ("🧩", "Control"))
+    status = {value: words for value, _, words in EVIDENCE_STATUS}.get(state.get("ev_status"), "")
+    actions = [_go("📋 Next task", 23, state, primary=True, keep_inputs=False)]
+    if state.get("ev_scope") == "system":
+        actions.append(_go("🔎 Open assessment", 20, state, keep_inputs=False))
+    else:
+        actions.append(_go("✅ Starter checklist", 27, state, keep_inputs=False))
+    return _card(
+        [
+            _text(
+                f"✅ {icon} **{name}** marked **{status}** for {_evidence_subject(state)}.",
+                size="Medium",
+            ),
+            _notice(state),
+            _error(error),
+        ],
+        actions,
+    )
+
+
+def _task_buttons(number, code, scope, screen, state):
+    return {
+        "type": "ActionSet",
+        "spacing": "Small",
+        "actions": [
+            _go(
+                f"{number} · 🧾 Record evidence",
+                21,
+                state,
+                keep_inputs=False,
+                control=code,
+                scope=scope,
+            ),
+            _go(
+                f"{number} · ➖ Not applicable",
+                "na",
+                state,
+                keep_inputs=False,
+                control=code,
+                scope=scope,
+                screen=screen,
+            ),
+        ],
+    }
+
+
+def my_tasks_card(state, error=None):
+    """Screen 23: my next tasks, ranked by how many obligations each one closes."""
+    _with_latest_system(state)
+    tasks = _next_actions(state)[:MY_TASKS_SHOWN]
+    body = [
+        _header(state),
+        _title(f"📋 Your next {len(tasks)} task(s)"),
+    ]
+    for number, task in enumerate(tasks, 1):
+        body += [
+            _text(
+                f"**{number}** {task['icon']} **{task['name']}** · {task['applies']}",
+                spacing="Large",
+                separator=True,
+            ),
+            _text(
+                f"Closes {task['closes']} obligation(s) in {', '.join(task['laws'])}",
+                size="Small",
+                isSubtle=True,
+                spacing="None",
+            ),
+            _task_buttons(number, task["code"], task["scope"], 23, state),
+        ]
+    if tasks:
+        body.append(
+            _text(
+                "Ranked by how many legal obligations each one closes.",
+                size="Small",
+                isSubtle=True,
+                spacing="Large",
+            )
+        )
+    else:
+        body.append(_text("🎉 No open tasks. Everything is recorded.", spacing="Medium"))
+    return _plain_card(body, [], error, state)
+
+
+def _starter_items(state):
+    """(step, control code, region) for the organisation's regions."""
+    return [
+        (step, code, region)
+        for region in _org_regions(state)
+        for step, code in CHECKLISTS.get(region, [])
+    ]
+
+
+def starter_checklist_card(state, error=None):
+    """Screen 27: the starter checklist for the organisation's regions."""
+    items = _starter_items(state)
+    evidence = _evidence(state)
+    done = sum(_is_done(evidence, code) for _, code, _ in items)
+    regions = sorted({region for *_, region in items}, key=_org_regions(state).index)
+    body = [
+        _header(state),
+        _title(f"✅ Starter checklist · {done} of {len(items)} done"),
+    ]
+    if items:
+        body.append(
+            _text(
+                f"For {', '.join(' '.join(_region_label(r)) for r in regions)}. Each item is an "
+                "organisation-wide control, so finishing it counts towards every law at once.",
+                isSubtle=True,
+                spacing="Small",
+            )
+        )
+    else:
+        body.append(_text("No starter checklist for your regions yet.", spacing="Medium"))
+    for number, (step, code, region) in enumerate(items, 1):
+        icon, name = regulations.CONTROL[code]
+        finished = _is_done(evidence, code)
+        body += [
+            _text(
+                f"**{number}** {'✅' if finished else '❌'} {step}",
+                spacing="Large",
+                separator=True,
+            ),
+            _text(
+                f"{icon} {name} · {_region_label(region)[0]}",
+                size="Small",
+                isSubtle=True,
+                spacing="None",
+            ),
+        ]
+        if not finished:
+            body.append(_task_buttons(number, code, "organisation", 27, state))
+    return _plain_card(body, [], error, state)
+
+
+def _save_evidence(tenant_id, state):
+    """Add or replace the record for this control and system."""
+    workspace = TeamsWorkspace.objects.filter(tenant_id=tenant_id).first()
+    if not workspace:
+        logger.warning("Evidence for unknown tenant %s", tenant_id)
+        return
+    record = {
+        "control": state["ev_control"],
+        "system": _evidence_for(state, state.get("ev_scope")),
+        "system_name": state.get("sys_name", "") if state.get("ev_scope") == "system" else "",
+        "status": state.get("ev_status", "implemented"),
+        "link": state.get("ev_link", ""),
+        "note": state.get("ev_note", ""),
+        "by": _person(state),
+        "at": _now(),
+    }
+    key = (record["control"], record["system"])
+    records = [
+        r
+        for r in workspace.onboarding.get("evidence", [])
+        if (r.get("control"), r.get("system", "")) != key
+    ]
+    _save(tenant_id, state, evidence=[*records, record])
+
+
 SCREENS = {
     1: permissions_card,
     2: regions_plan_card,
@@ -1870,7 +2140,11 @@ SCREENS = {
     18: region_briefing_card,
     19: register_system_card,
     20: system_assessment_card,
+    21: record_evidence_card,
+    22: evidence_saved_card,
+    23: my_tasks_card,
     24: next_actions_card,
+    27: starter_checklist_card,
     28: regulation_library_card,
     29: regulation_detail_card,
     30: deadlines_card,
@@ -1912,6 +2186,8 @@ CHOICE_INPUTS = {
     "privacy": {value for value, _ in PRIVACY},
     "sys_role": {value for value, _ in SYSTEM_ROLES},
     "sys_size": {value for value, _ in SYSTEM_SIZES},
+    "ev_control": set(regulations.CONTROL),
+    "ev_status": {value for value, *_ in EVIDENCE_STATUS},
 }
 TEXT_INPUTS = {
     "email": 200,
@@ -1924,6 +2200,8 @@ TEXT_INPUTS = {
     "other_tools": 500,
     "sys_name": 80,
     "sys_purpose": 1000,
+    "ev_link": 500,
+    "ev_note": 1000,
 }
 # Saved on the workspace: what each part of onboarding produced.
 SIGNUP_FIELDS = ("regions", "plan", "email", "org")
@@ -1956,6 +2234,8 @@ def _merge_inputs(state, data):
 
 def _source_screen(data):
     """Which form a button press came from, told apart by the inputs it sent."""
+    if "ev_status" in data:
+        return 21
     if "sys_name" in data:
         return 19
     if "sector" in data:  # screen 6 also sends regions and org
@@ -1989,6 +2269,18 @@ def _validate(state, data):
         19: [
             (not state.get("sys_name"), "Enter the system name."),
             (not state.get("sys_regions"), "Pick at least one region."),
+        ],
+        21: [
+            (
+                bool(state.get("ev_link"))
+                and not state["ev_link"].startswith(("https://", "http://")),
+                "The link must start with https://",
+            ),
+            (
+                state.get("ev_status") in ("implemented", "partial")
+                and not (state.get("ev_link") or state.get("ev_note")),
+                "Add a link to the proof or a note.",
+            ),
         ],
         7: [
             (
@@ -2040,6 +2332,10 @@ def handle_action(activity):
     _merge_inputs(state, data)
     if data.get("law") in regulations.BY_CODE:  # a law button in the regulation library
         state["law"] = data["law"]
+    if data.get("control") in regulations.CONTROL:  # a task's buttons (screens 23, 27)
+        state["ev_control"] = data["control"]
+    if data.get("scope") in SCOPES:
+        state["ev_scope"] = data["scope"]
 
     target = data.get("to", 1)
     if action.get("verb") != VERB:
@@ -2062,6 +2358,12 @@ def handle_action(activity):
                 pro_trial={**_person(state), "started_at": _now(), "ends_on": state["trial_ends"]},
             )
         card = trial_started_card(state)
+    elif target == "na":  # "Not applicable" on a task: record it and show the list again
+        state["ev_status"] = "na"
+        state["ev_link"] = state["ev_note"] = ""
+        if state.get("ev_control") in regulations.CONTROL:
+            _save_evidence(tenant_id, state)
+        card = SCREENS[23 if data.get("screen") != 27 else 27](state)
     elif target == "soon":  # a button for a feature that isn't built yet
         state["notice"] = COMING_SOON_NOTE.format(feature=str(data.get("feature", "This"))[:60])
         screen = data.get("screen")
@@ -2087,6 +2389,10 @@ def handle_action(activity):
                 _new_system(state)
             if target == 20 and source == 19:
                 _save_system(tenant_id, state)
+            if target == 21 and source != 21:  # a "Record evidence" button: a fresh form
+                _start_evidence(state)
+            if target == 22 and source == 21:
+                _save_evidence(tenant_id, state)
             if target == 14:  # only "Finish setup" (screen 13) leads here
                 state.pop("review", None)
                 _save_team_setup(tenant_id, state)
