@@ -312,10 +312,9 @@ def test_start_trial_shows_trial_started_and_saves_end_date(team):
     assert f"(until {trial['ends_on']})" in texts(again)
 
 
-def test_features_not_built_yet_say_coming_soon(team):
+def test_trial_card_opens_iso_readiness(team):
     after = press(trial_started(), "🏅 ISO 42001 readiness")
-    assert "ISO 42001 readiness is coming in a later gaic.now update." in texts(after)
-    assert [a["title"] for a in after["actions"]][0] == "⚙️ Set up your team and channels"
+    assert "ISO/IEC 42001 certification readiness" in texts(after)
 
 
 def test_people_lists_the_team_members(team):
@@ -407,9 +406,12 @@ def test_finish_saves_team_setup_and_shows_control_panel(team):
 
 def test_control_panel_buttons(team):
     fourteen = press(full_setup(), "🚀 Finish setup")
-    soon = press(fourteen, "📊 Compliance report")
-    assert "Compliance report is coming in a later gaic.now update." in texts(soon)
+    soon = press(fourteen, "⚙️ Settings")
+    assert "Settings is coming in a later gaic.now update." in texts(soon)
     assert title(soon) == "Your AI compliance hub"
+    assert "Region reports is coming" in texts(press(fourteen, "🌍 Region reports"))
+    assert "Compliance level" in texts(press(fourteen, "📊 Compliance report"))
+    assert "certification readiness" in texts(press(fourteen, "🏅 ISO 42001 readiness"))
     assert title(press(fourteen, "📜 AI policy")) == "Your policy is written. Pro makes it happen."
     people = press(fourteen, "👥 People and roles")
     assert "setup · 3 of 4" in texts(people) and people["actions"][0]["title"] == "Next ➡️"
@@ -495,14 +497,13 @@ def test_finishing_setup_posts_the_three_welcome_cards_once(team, posts):
     assert posts.call_count == 3
 
 
-def test_welcome_card_buttons_say_coming_soon(team, posts):
+def test_welcome_card_buttons_open_the_compliance_report(team, posts):
     card = onboarding.governance_welcome_card({"org": "Northwind Group"})
     after = press(card, "📊 Compliance report")
-    assert "Welcome to your AI compliance hub!" in texts(after)
-    assert "Compliance report is coming in a later gaic.now update." in texts(after)
+    assert "Compliance report" in texts(after) and "Northwind Group" in texts(after)
 
     after = press(onboarding.reports_welcome_card({}), "📊 Compliance report")
-    assert "Compliance report is coming" in texts(after)
+    assert "Compliance level" in texts(after)
 
 
 def test_no_dashboard_channel_means_no_posts_but_setup_still_finishes(team, posts):
@@ -887,3 +888,123 @@ def test_starter_checklist_for_regions_without_one(db):
     card = onboarding.starter_checklist_card(library_state(["in"]))
     assert title(card) == "✅ Starter checklist · 0 of 0 done"
     assert "No starter checklist for your regions yet." in texts(card)
+
+
+# --- compliance report, ISO 42001 readiness, weekly digest (screens 25, 26, 31) ---------
+
+
+def fact(name, value):
+    return f'"title": "{name}", "value": "{value}"'
+
+
+def with_impact_assessment():
+    """A registered system (China, personal data, chats) with IMP-01 implemented."""
+    twenty = assess(register())
+    press(
+        press(twenty, "🧾 Record evidence"),
+        "Save ✅",
+        ev_control="IMP-01",
+        ev_status="implemented",
+        ev_link="https://wiki.example.com/dpia",
+    )
+    return twenty
+
+
+def test_compliance_report_before_any_evidence(team):
+    body = texts(press(assess(register()), "📊 Report"))
+    assert "Compliance report" in body and "Northwind Group" in body
+    assert '"text": "0%"' in body and "🔴 At risk" in body
+    assert fact("ISO/IEC 42001", "0%") in body and fact("China AI rules", "0%") in body
+    assert '"text": "12"' in body  # open gaps: 7 for the system, 5 organisation-wide
+    assert "**1** ⚖️ **Algorithmic / fundamental-rights impact assessment** · " in body
+    assert "Closes 4 legal obligations" in body
+    assert "🏅 **ISO/IEC 42001 0%** · Getting started" in body
+
+
+def test_compliance_report_scores_recorded_evidence(team):
+    report = press(with_impact_assessment(), "📊 Report")
+    body = texts(report)
+    # 4 of 32 obligations closed: China 2 of 9, ISO/IEC 42001 2 of 23.
+    assert '"text": "12%"' in body
+    assert fact("China AI rules", "22%") in body and fact("ISO/IEC 42001", "9%") in body
+    assert '"text": "11"' in body
+    assert "**1** 📢 **Transparency notice to users**" in body
+    assert "Impact assessment" not in body  # 100%, so not among the weakest areas
+    assert fact("Governance", "0%") in body
+    assert "🏅 **ISO/IEC 42001 7%** · Getting started" in body
+    assert [a["title"] for a in report["actions"]] == ["🏅 ISO 42001", "🎯 All gaps"]
+
+
+def test_partly_in_place_counts_half_and_not_applicable_is_left_out(team):
+    twenty = assess(register())
+    form = press(twenty, "🧾 Record evidence")
+    press(form, "Save ✅", ev_control="IMP-01", ev_status="partial", ev_note="Draft DPIA")
+    body = texts(press(twenty, "📊 Report"))
+    assert fact("China AI rules", "11%") in body  # 1 of 9
+
+    tasks = press(press(twenty, "🎯 Gaps"), "📋 Work through them")
+    press(tasks, "1 · ➖ Not applicable")  # IMP-01 is still listed (partly in place)
+    body = texts(press(twenty, "📊 Report"))
+    assert fact("China AI rules", "0%") in body  # 0 of 7 once IMP-01 is left out
+
+
+def test_iso_readiness_by_clause_and_annex(team):
+    twentysix = press(press(with_impact_assessment(), "📊 Report"), "🏅 ISO 42001")
+    body = texts(twentysix)
+    assert '"text": "7%"' in body and "ISO/IEC 42001 certification readiness" in body
+    assert fact("4. Context of the organisation", "0%") in body
+    assert fact("6. Planning", "25%") in body and fact("8. Operation", "33%") in body
+    assert fact("A.5 Assessing impacts of AI systems", "50%") in body
+    assert fact("A.10 Third-party and customer relationships", "0%") in body
+    assert (
+        "**1** 🚨 **Incident management & regulator reporting**\\n\\n"
+        "ISO Cl. 10, A.3, A.8 · also closes duties in 1 law"
+    ) in body
+    assert "Certification is granted by an accredited body" in body
+    assert [a["title"] for a in twentysix["actions"]] == [
+        "🧾 Incident management & regulator reporting",
+        "🧾 Data governance & quality",
+    ]
+    form = press(twentysix, "🧾 Data governance & quality")
+    inputs = {b["id"]: b for b in form["body"] if "id" in b}
+    assert inputs["ev_control"]["value"] == "DAT-01"
+    assert "For **CV Screening Assistant**" in texts(form)
+
+
+def test_weekly_digest_message_posts_the_digest(team):
+    press(full_setup(), "🚀 Finish setup")
+    assess(register())
+    activity = {
+        "type": "message",
+        "id": "act-1",
+        "text": "<at>gaic.now</at> digest",
+        "serviceUrl": SERVICE,
+        "conversation": {"id": "19:dash@thread.tacv2"},
+        "channelData": {"tenant": {"id": TENANT}},
+    }
+    with patch("apps.teams_bot.bot_api.reply") as reply:
+        Client().post(URL, json.dumps(activity), content_type="application/json")
+    card = reply.call_args.args[2]["attachments"][0]["content"]
+    body = texts(card)
+    assert "Weekly AI governance digest" in body and "Northwind Group" in body
+    assert "Your week in AI governance" in body and "🔴 At risk" in body
+    assert "Due in 30 days" in body and "To review" in body
+    assert "**1** ⚖️ **Algorithmic / fundamental-rights impact assessment** · " in body
+    assert "Closes" not in body
+    assert [a["title"] for a in card["actions"]] == ["📊 Compliance report", "🎯 All gaps"]
+    gaps = press(card, "🎯 All gaps")
+    assert title(gaps) == "🎯 Next best actions"
+    assert "CV Screening Assistant" in texts(gaps)  # the latest registered system
+
+
+def test_weekly_digest_lists_deadlines_in_the_next_30_days(db):
+    from datetime import date
+
+    with patch("apps.teams_bot.onboarding.timezone.localdate", return_value=date(2025, 12, 15)):
+        card = onboarding.weekly_digest_card(library_state())
+    body = texts(card)
+    assert "📅 2026-01-01 – **China AI rules**: Amended Cybersecurity Law" in body
+    assert "No deadlines in the next 30 days." not in body
+
+    card = onboarding.weekly_digest_card(library_state())
+    assert "No deadlines in the next 30 days." in texts(card)

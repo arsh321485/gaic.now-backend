@@ -870,7 +870,7 @@ def trial_started_card(state, error=None):
         [
             _go("⚙️ Set up your team and channels", 11, state, primary=True, keep_inputs=False),
             _go("➕ Register AI system", 19, state, keep_inputs=False),
-            _soon("🏅 ISO 42001 readiness", 10, state),
+            _go("🏅 ISO 42001 readiness", 26, state, keep_inputs=False),
         ],
         error,
         state,
@@ -1123,7 +1123,7 @@ def control_panel_card(state, error=None):
             "type": "ActionSet",
             "spacing": "Medium",
             "actions": [
-                _soon("🏅 ISO 42001 readiness", 14, state),
+                _go("🏅 ISO 42001 readiness", 26, state, keep_inputs=False),
                 _soon("🌍 Region reports", 14, state),
                 _go("📜 AI policy", 8, state, keep_inputs=False),
                 _go("✅ Starter checklist", 27, state, keep_inputs=False),
@@ -1137,7 +1137,7 @@ def control_panel_card(state, error=None):
             _go("➕ Register AI system", 19, state, primary=True, keep_inputs=False),
             _go("👥 People and roles", 11, {**state, "review": False}, keep_inputs=False),
             _go("🗺️ Region briefing", 18, state, keep_inputs=False),
-            _soon("📊 Compliance report", 14, state),
+            _go("📊 Compliance report", 25, state, keep_inputs=False),
             _soon("⚙️ Settings", 14, state),
         ],
     )
@@ -1145,7 +1145,7 @@ def control_panel_card(state, error=None):
 
 # --- welcome posts when setup finishes (screens 15 to 17) -------------------------------
 # Posted as separate messages in GAIC Dashboard (the design's Governance, Alerts and
-# Reports channels are not created). Their buttons lead to screens built later.
+# Reports channels are not created).
 
 
 def governance_welcome_card(state, error=None):
@@ -1193,7 +1193,7 @@ def governance_welcome_card(state, error=None):
         ],
         [
             _go("➕ Register AI system", 19, state, primary=True, keep_inputs=False),
-            _soon("📊 Compliance report", 15, state),
+            _go("📊 Compliance report", 25, state, keep_inputs=False),
             _go("📚 Regulation library", 28, state, keep_inputs=False),
         ],
         error,
@@ -1224,7 +1224,7 @@ def reports_welcome_card(state, error=None):
             _notice(state),
             _error(error),
         ],
-        [{**_soon("📊 Compliance report", 17, state), "style": "positive"}],
+        [_go("📊 Compliance report", 25, state, primary=True, keep_inputs=False)],
     )
 
 
@@ -1472,14 +1472,7 @@ def regulation_detail_card(state, error=None):
 
 def deadlines_card(state, error=None):
     """Screen 30: dated milestones in the next 365 days for the organisation's laws."""
-    today = timezone.localdate()
-    horizon = today + timedelta(days=365)
-    upcoming = sorted(
-        (day, law["name"], what)
-        for law in regulations.laws_for(_org_regions(state))
-        for day, what in law["key_dates"]
-        if today.isoformat() <= day <= horizon.isoformat()
-    )
+    upcoming = _upcoming(state, 365)
     if upcoming:
         lines = "\n".join(f"📅 {day} – **{name}**: {what}" for day, name, what in upcoming)
         body = [_text("⏰ Upcoming deadlines", size="Large", weight="Bolder"), _text(lines)]
@@ -1784,7 +1777,7 @@ def system_assessment_card(state, error=None):
         [
             _go("🧾 Record evidence", 21, state, primary=True, keep_inputs=False, scope="system"),
             _go("🎯 Gaps", 24, state, keep_inputs=False),
-            _soon("📊 Report", 20, state),
+            _go("📊 Report", 25, state, keep_inputs=False),
         ],
         error,
         state,
@@ -1793,6 +1786,7 @@ def system_assessment_card(state, error=None):
 
 def next_actions_card(state, error=None):
     """Screen 24: next best actions, the controls that close the most obligations."""
+    _with_latest_system(state)
     actions = _next_actions(state)
     lines = [
         f"**{number}** {a['icon']} **{a['name']}** ({a['code']}) – {a['applies']}\n\n"
@@ -1809,7 +1803,7 @@ def next_actions_card(state, error=None):
         ],
         [
             _go("📋 Work through them", 23, state, primary=True, keep_inputs=False),
-            _soon("📊 Compliance report", 24, state),
+            _go("📊 Compliance report", 25, state, keep_inputs=False),
         ],
         error,
         state,
@@ -2119,6 +2113,410 @@ def _save_evidence(tenant_id, state):
     _save(tenant_id, state, evidence=[*records, record])
 
 
+# --- compliance report, ISO 42001 readiness, weekly digest (screens 25, 26, 31) ---------
+# Scores come from the evidence recorded so far: implemented counts in full, partly in
+# place half, planned not at all; not applicable is left out. A law's score is the share
+# of its obligations closed across every registered system and the organisation.
+
+EVIDENCE_SCORE = {"implemented": 1.0, "partial": 0.5, "planned": 0.0}
+REPORT_ACTIONS_SHOWN = 3
+WEAKEST_AREAS_SHOWN = 4
+ISO_NEXT_SHOWN = 3
+DIGEST_DAYS_AHEAD = 30
+
+
+def _percent(done, total):
+    return round(100 * done / total) if total else 0
+
+
+def _level(percent):
+    if percent < 50:
+        return "🔴 At risk"
+    if percent < 80:
+        return "🟠 Needs work"
+    return "🟢 On track"
+
+
+def _readiness(percent):
+    if percent < 10:
+        return "Getting started"
+    if percent < 50:
+        return "In progress"
+    if percent < 80:
+        return "Well on the way"
+    return "Ready for audit"
+
+
+def _saved(state):
+    workspace = _workspace(state)
+    return workspace.onboarding if workspace else {}
+
+
+def _control_scores(evidence):
+    """{control: best score across its records}; None when only marked not applicable."""
+    scores = {}
+    for (code, _), record in evidence.items():
+        status = record.get("status")
+        if status == "na":
+            scores.setdefault(code, None)
+        else:
+            scores[code] = max(scores.get(code) or 0.0, EVIDENCE_SCORE.get(status, 0.0))
+    return scores
+
+
+def _compliance(state):
+    """Scores and open actions across every registered system and the organisation."""
+    systems = _saved(state).get("systems", [])
+    evidence = _evidence(state)
+    names = {"iso": regulations.ISO_NAME}
+    for system in systems:
+        names.update({law["code"]: law["name"] for law in regulations.laws_for(system["regions"])})
+    totals = dict.fromkeys(names, 0.0)
+    done = dict.fromkeys(names, 0.0)
+    open_actions = []
+    for code, scope, closes in regulations.ACTIONS:
+        if scope == "system":
+            targets = [
+                (
+                    system["id"],
+                    system.get("name") or "AI system",
+                    {"iso"} | {law["code"] for law in regulations.laws_for(system["regions"])},
+                )
+                for system in systems
+            ]
+        else:
+            targets = [("", "Organisation-wide", set(names))]
+        for system_id, applies, laws in targets:
+            closed = {law: n for law, n in closes.items() if law in laws}
+            status = evidence.get((code, system_id), {}).get("status")
+            if not closed or status == "na":
+                continue
+            for law, n in closed.items():
+                totals[law] += n
+                done[law] += n * EVIDENCE_SCORE.get(status, 0.0)
+            if status not in DONE_STATUS:
+                icon, name = regulations.CONTROL[code]
+                open_actions.append(
+                    {
+                        "code": code,
+                        "icon": icon,
+                        "name": name,
+                        "applies": applies,
+                        "closes": sum(closed.values()),
+                    }
+                )
+    scores = _control_scores(evidence)
+    areas = []
+    for area, prefixes in regulations.AREAS:
+        values = [
+            scores.get(code, 0.0)
+            for code, *_ in regulations.CONTROLS
+            if code.startswith(prefixes) and scores.get(code, 0.0) is not None
+        ]
+        if values:
+            areas.append((area, _percent(sum(values), len(values))))
+    return {
+        "percent": _percent(sum(done.values()), sum(totals.values())),
+        "by_law": [(names[law], _percent(done[law], totals[law])) for law in names],
+        "open": open_actions,
+        "systems": len(systems),
+        "high_risk": sum(bool(PROHIBITED & set(s.get("traits") or [])) for s in systems),
+        "areas": sorted(areas, key=lambda area: area[1])[:WEAKEST_AREAS_SHOWN],
+        "iso": _iso_readiness(scores),
+    }
+
+
+def _iso_readiness(scores):
+    """(overall %, [(ref, title, %)]) for ISO/IEC 42001 from the control scores."""
+    items = []
+    for ref, title in regulations.ISO_42001:
+        values = [
+            scores.get(code, 0.0)
+            for code in regulations.ISO_CONTROLS[ref]
+            if scores.get(code, 0.0) is not None
+        ]
+        items.append((ref, title, _percent(sum(values), len(values)) if values else 100))
+    return round(sum(p for *_, p in items) / len(items)), items
+
+
+def _report_top(state, title, subtitle):
+    """The dark banner of the report and digest: title, organisation and date, score."""
+    report = _compliance(state)
+    return report, [
+        _header(state, title),
+        _text(
+            f"{state.get('org') or 'Your organisation'} · {timezone.localdate():%d %b %Y}",
+            size="Small",
+            isSubtle=True,
+            horizontalAlignment="Right",
+            spacing="Small",
+        ),
+        {
+            "type": "ColumnSet",
+            "spacing": "Medium",
+            "columns": [
+                {
+                    "type": "Column",
+                    "width": "auto",
+                    "items": [
+                        _text(
+                            f"{report['percent']}%",
+                            size="ExtraLarge",
+                            weight="Bolder",
+                            color="Accent",
+                        ),
+                        _text("compliant", size="Small", isSubtle=True, spacing="None"),
+                    ],
+                },
+                {
+                    "type": "Column",
+                    "width": "stretch",
+                    "verticalContentAlignment": "Center",
+                    "items": [
+                        _text(subtitle, weight="Bolder"),
+                        _text(_level(report["percent"]), spacing="Small"),
+                    ],
+                },
+            ],
+        },
+    ]
+
+
+def _tiles(tiles):
+    return {
+        "type": "ColumnSet",
+        "spacing": "Medium",
+        "separator": True,
+        "columns": [
+            {
+                "type": "Column",
+                "width": "stretch",
+                "items": [
+                    _text(str(number), size="ExtraLarge", weight="Bolder", color="Accent"),
+                    _text(label, size="Small", isSubtle=True, spacing="None"),
+                ],
+            }
+            for number, label in tiles
+        ],
+    }
+
+
+def _percent_rows(rows):
+    return {
+        "type": "FactSet",
+        "spacing": "Small",
+        "facts": [{"title": name, "value": f"{percent}%"} for name, percent in rows],
+    }
+
+
+def _action_lines(actions, closes=True):
+    return "\n\n".join(
+        f"**{number}** {a['icon']} **{a['name']}** · {a['applies']}"
+        + (f"\n\nCloses {a['closes']} legal obligations" if closes else "")
+        for number, a in enumerate(actions, 1)
+    )
+
+
+def compliance_report_card(state, error=None):
+    """Screen 25: compliance report for the organisation."""
+    report, body = _report_top(state, "Compliance report", "Compliance level")
+    iso_percent, _ = report["iso"]
+    body += [
+        _tiles(
+            [
+                (report["systems"], "AI systems"),
+                (report["high_risk"], "High risk"),
+                (len(report["by_law"]), "Laws"),
+                (len(report["open"]), "Open gaps"),
+            ]
+        ),
+        _text("By law", weight="Bolder", spacing="Large"),
+        _percent_rows(report["by_law"]),
+        _text("Top actions", weight="Bolder", spacing="Large"),
+        _text(
+            _action_lines(report["open"][:REPORT_ACTIONS_SHOWN])
+            or "🎉 No open actions. Everything is recorded.",
+            spacing="Small",
+        ),
+        _text("Weakest areas", weight="Bolder", spacing="Large"),
+        _percent_rows(report["areas"]),
+        _text(
+            f"🏅 **ISO/IEC 42001 {iso_percent}%** · {_readiness(iso_percent)}",
+            spacing="Large",
+            separator=True,
+        ),
+    ]
+    return _plain_card(
+        body,
+        [
+            _go("🏅 ISO 42001", 26, state, primary=True, keep_inputs=False),
+            _go("🎯 All gaps", 24, state, keep_inputs=False),
+        ],
+        error,
+        state,
+    )
+
+
+def _iso_next(scores):
+    """Controls not yet in place, those closing duties in the most laws and ISO areas first."""
+    refs = {}
+    for ref, codes in regulations.ISO_CONTROLS.items():
+        for code in codes:
+            refs.setdefault(code, []).append(ref)
+    laws = {
+        code: [law for law in closes if law != "iso"] for code, _, closes in regulations.ACTIONS
+    }
+    open_codes = [
+        code
+        for code, *_ in regulations.CONTROLS
+        if code in refs and scores.get(code, 0.0) is not None and scores.get(code, 0.0) < 1
+    ]
+    ranked = sorted(open_codes, key=lambda code: (-len(laws.get(code, [])), -len(refs[code])))
+    return [(code, refs[code], len(laws.get(code, []))) for code in ranked[:ISO_NEXT_SHOWN]]
+
+
+def iso_readiness_card(state, error=None):
+    """Screen 26: ISO/IEC 42001 certification readiness."""
+    _with_latest_system(state)
+    scores = _control_scores(_evidence(state))
+    percent, items = _iso_readiness(scores)
+    clauses = [
+        (f"{ref.removeprefix('Cl. ')}. {title}", p) for ref, title, p in items if "Cl." in ref
+    ]
+    annex = [(f"{ref} {title}", p) for ref, title, p in items if ref.startswith("A.")]
+    actions = _iso_next(scores)
+    lines = []
+    for number, (code, refs, laws) in enumerate(actions, 1):
+        icon, name = regulations.CONTROL[code]
+        also = f" · also closes duties in {laws} law{'s' if laws != 1 else ''}" if laws else ""
+        lines.append(f"**{number}** {icon} **{name}**\n\nISO {', '.join(refs)}{also}")
+    scope = {code: scope for code, scope, _ in regulations.ACTIONS}
+    body = [
+        _header(state, "ISO/IEC 42001 readiness"),
+        _text(
+            f"{state.get('org') or 'Your organisation'} · {timezone.localdate():%d %b %Y}",
+            size="Small",
+            isSubtle=True,
+            horizontalAlignment="Right",
+            spacing="Small",
+        ),
+        {
+            "type": "ColumnSet",
+            "spacing": "Medium",
+            "columns": [
+                {
+                    "type": "Column",
+                    "width": "auto",
+                    "items": [
+                        _text(f"{percent}%", size="ExtraLarge", weight="Bolder", color="Accent"),
+                        _text("ready", size="Small", isSubtle=True, spacing="None"),
+                    ],
+                },
+                {
+                    "type": "Column",
+                    "width": "stretch",
+                    "verticalContentAlignment": "Center",
+                    "items": [
+                        _text("ISO/IEC 42001 certification readiness", weight="Bolder"),
+                        _text(_readiness(percent), spacing="Small"),
+                    ],
+                },
+            ],
+        },
+        _text(
+            "Every law you track maps to ISO/IEC 42001, so evidence for regulators counts "
+            "towards certification too.",
+            isSubtle=True,
+            spacing="Medium",
+        ),
+        _text("Management system · clauses 4–10", weight="Bolder", spacing="Large"),
+        _percent_rows(clauses),
+        _text("Annex A controls", weight="Bolder", spacing="Large"),
+        _percent_rows(annex),
+        _text("Do next for certification", weight="Bolder", spacing="Large"),
+        _text("\n\n".join(lines) or "🎉 Every control has evidence.", spacing="Small"),
+        _text(
+            "Estimate from your evidence · Certification is granted by an accredited body",
+            size="Small",
+            isSubtle=True,
+            spacing="Medium",
+        ),
+    ]
+    buttons = []
+    for code, *_ in actions[:2]:
+        icon, name = regulations.CONTROL[code]
+        system_wide = scope.get(code) == "system" and state.get("sys_id")
+        buttons.append(
+            _go(
+                f"🧾 {name}",
+                21,
+                state,
+                keep_inputs=False,
+                control=code,
+                scope="system" if system_wide else "organisation",
+            )
+        )
+    return _plain_card(body, buttons, error, state)
+
+
+def _upcoming(state, days):
+    """(date, law name, milestone) for the organisation's laws in the next `days` days."""
+    today = timezone.localdate()
+    horizon = today + timedelta(days=days)
+    return sorted(
+        (day, law["name"], what)
+        for law in regulations.laws_for(_org_regions(state))
+        for day, what in law["key_dates"]
+        if today.isoformat() <= day <= horizon.isoformat()
+    )
+
+
+def weekly_digest_card(state, error=None):
+    """Screen 31: the weekly AI governance digest."""
+    report, body = _report_top(state, "Weekly AI governance digest", "Your week in AI governance")
+    coming = _upcoming(state, DIGEST_DAYS_AHEAD)
+    body += [
+        _tiles(
+            [
+                (len(report["open"]), "Open gaps"),
+                (0, "To review"),
+                (len(coming), f"Due in {DIGEST_DAYS_AHEAD} days"),
+                (report["systems"], "AI systems"),
+            ]
+        ),
+        _text("Coming up", weight="Bolder", spacing="Large"),
+        _text(
+            "\n".join(f"📅 {day} – **{name}**: {what}" for day, name, what in coming)
+            or f"No deadlines in the next {DIGEST_DAYS_AHEAD} days.",
+            spacing="Small",
+        ),
+        _text("Top actions this week", weight="Bolder", spacing="Large"),
+        _text(
+            _action_lines(report["open"][:REPORT_ACTIONS_SHOWN], closes=False)
+            or "🎉 No open actions. Everything is recorded.",
+            spacing="Small",
+        ),
+    ]
+    return _plain_card(
+        body,
+        [
+            _go("📊 Compliance report", 25, state, primary=True, keep_inputs=False),
+            _go("🎯 All gaps", 24, state, keep_inputs=False),
+        ],
+        error,
+        state,
+    )
+
+
+def digest_for(tenant_id):
+    """The weekly digest for an organisation, from what its setup saved."""
+    saved = _saved({"tenant": tenant_id})
+    setup = saved.get("setup") or saved.get("signup") or {}
+    return weekly_digest_card(
+        {"tenant": tenant_id, "org": setup.get("org", ""), "regions": setup.get("regions", [])}
+    )
+
+
 SCREENS = {
     1: permissions_card,
     2: regions_plan_card,
@@ -2144,10 +2542,13 @@ SCREENS = {
     22: evidence_saved_card,
     23: my_tasks_card,
     24: next_actions_card,
+    25: compliance_report_card,
+    26: iso_readiness_card,
     27: starter_checklist_card,
     28: regulation_library_card,
     29: regulation_detail_card,
     30: deadlines_card,
+    31: weekly_digest_card,
 }
 # Screens whose "coming soon" buttons re-show the same card with a note.
 SOON_SCREENS = {10, 14, 15, 16, 17, 18, 20, 24}

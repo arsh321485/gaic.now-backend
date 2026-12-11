@@ -181,6 +181,43 @@ ACTIONS = [
 ]
 
 
+# Which controls count towards each ISO/IEC 42001 clause and Annex A area (screen 26).
+ISO_CONTROLS = {
+    "Cl. 4": ["MS-01"],
+    "Cl. 5": ["GOV-01", "GOV-02"],
+    "Cl. 6": ["RSK-01", "RSK-03", "MS-02", "IMP-01"],
+    "Cl. 7": ["GOV-03", "DOC-01", "TRN-01"],
+    "Cl. 8": ["RSK-03", "IMP-01", "TST-01"],
+    "Cl. 9": ["MON-01", "MS-03", "MS-04"],
+    "Cl. 10": ["MS-04", "INC-01"],
+    "A.2": ["GOV-02"],
+    "A.3": ["GOV-01", "INC-01"],
+    "A.4": ["INV-01", "DAT-01", "GOV-03"],
+    "A.5": ["IMP-01", "RSK-01"],
+    "A.6": ["TST-01", "TST-02", "DOC-01", "DOC-02", "MON-01", "RSK-02"],
+    "A.7": ["DAT-01", "DAT-02", "FAIR-01"],
+    "A.8": ["TRN-01", "TRN-02", "TRN-03", "HUM-02", "INC-01"],
+    "A.9": ["HUM-01", "GOV-02"],
+    "A.10": ["VEN-01", "REG-01", "REG-02"],
+}
+
+# Control areas for "Weakest areas" on the compliance report (screen 25), by code prefix.
+AREAS = [
+    ("Governance", ("GOV-",)),
+    ("Inventory & Risk", ("INV-", "RSK-")),
+    ("Impact assessment", ("IMP-",)),
+    ("Data & Privacy", ("DAT-", "FAIR-")),
+    ("Testing & Security", ("TST-",)),
+    ("Documentation", ("DOC-",)),
+    ("Transparency", ("TRN-",)),
+    ("Human oversight", ("HUM-",)),
+    ("Monitoring & Incidents", ("MON-", "INC-")),
+    ("Registration & Audit", ("REG-",)),
+    ("Vendors", ("VEN-",)),
+    ("Management system", ("MS-",)),
+]
+
+
 def laws_for(regions):
     """The library's laws for these region codes, in region order."""
     return [law for region in regions for law in REGULATIONS if law["region"] == region]

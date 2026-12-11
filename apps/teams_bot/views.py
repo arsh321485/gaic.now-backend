@@ -13,15 +13,23 @@ logger = logging.getLogger(__name__)
 
 HELP_TEXT = (
     "Hi! I'm gaic.now. I post AI governance updates in GAIC Dashboard. "
-    'Send "setup" to start the gaic.now setup again. '
+    'Send "setup" to start the gaic.now setup again, or "digest" for your weekly digest. '
     f"Open the full dashboard at {settings.FRONTEND_URL}"
 )
 
 
-def _wants_setup(activity):
+def _words(activity):
     # In channels the text includes the <at>gaic.now</at> mention; only the words matter.
-    words = (activity.get("text") or "").lower().replace("</at>", " ").split()
+    return (activity.get("text") or "").lower().replace("</at>", " ").split()
+
+
+def _wants_setup(activity):
+    words = _words(activity)
     return "setup" in words or "start" in words
+
+
+def _tenant(activity):
+    return ((activity.get("channelData") or {}).get("tenant") or {}).get("id", "")
 
 
 @csrf_exempt
@@ -59,6 +67,9 @@ def bot_messages(request):
             bot_api.reply(
                 activity["serviceUrl"], activity, bot_api.card_activity(onboarding.first_card())
             )
+        elif kind == "message" and "digest" in _words(activity):
+            card = onboarding.digest_for(_tenant(activity))
+            bot_api.reply(activity["serviceUrl"], activity, bot_api.card_activity(card))
         elif kind == "message":
             bot_api.reply(activity["serviceUrl"], activity, {"type": "message", "text": HELP_TEXT})
     except Exception:
