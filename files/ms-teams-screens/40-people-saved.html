@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>40 · People saved</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700;800&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="screen.css">
+<link rel="stylesheet" href="visual.css">
+</head>
+<body style="background:#f5f5f5">
+<main class="stage">
+  <article class="tcard" aria-label="✅ a teammate now has the compliance role.. 👥 People and roles. 🔑 Admin (1) a teammate. 🛡️ Compliance (1) a teammate. 🧑‍💻 Contributor (0) Nobody yet. 👀 Viewer (0) Nobody yet. Everyone else who uses gaic.now gets the contributor role.">
+    <figure class="gimg">
+      <div class="zoombox"><div class="gvz"><div class="gv" data-kind="card"><header class="vh"><span class="vlogo"><span class="bx">g<i>ai</i>c<svg viewBox="-1.05 -1.05 2.1 2.1"><path d="M0 -1C0.09 -0.36 0.36 -0.09 1 0C0.36 0.09 0.09 0.36 0 1C-0.09 0.36 -0.36 0.09 -1 0C-0.36 -0.09 -0.09 -0.36 0 -1Z" fill="currentColor"/></svg></span>.now</span><div class="vhk"><div class="k"></div><div class="o">Northwind Group</div></div></header>
+<div class="vb"><div class="row" style="gap:20px;align-items:flex-start;margin-bottom:26px"><span class="ic" style="width:68px;height:68px;border-radius:20px;font-size:38px">👥</span><h1 style="flex:1">People and roles</h1></div><div class="sec"><ul class="list"><li class="li"><span class="chk on">✓</span><span><b style="color:#1a33cc">@Sam Haddad</b> now has the <b>compliance</b> role.</span></li></ul></div><div class="sec"><p><b>🔑 Admin</b> (1)</p><p><b style="color:#1a33cc">@Dana Okafor</b></p></div><div class="sec"><p><b>🛡️ Compliance</b> (1)</p><p><b style="color:#1a33cc">@Sam Haddad</b></p></div><div class="sec"><p><b>🧑‍💻 Contributor</b> (0)</p><p><i>Nobody yet</i></p></div><div class="sec"><p><b>👀 Viewer</b> (0)</p><p><i>Nobody yet</i></p></div><div class="ctx">Everyone else who uses gaic.now gets the <b>contributor</b> role.</div></div>
+<footer class="vf"><span><span class="gn">g<i>ai</i>c.now</span> · Get AI Compliant Now</span><span>Not legal advice</span></footer></div></div></div>
+      <figcaption>Image</figcaption>
+    </figure>
+    <div class="acts">
+      <a class="bt" href="39-people-form.html" onclick="if(history.length>1){history.back();return false}">← Back</a>
+      <a class="bt pri" href="39-people-form.html">➕ Add or change people</a>
+      <a class="bt" href="14-setup-complete.html">⬅️ Control panel</a>
+    </div>
+  </article>
+</main>
+<script>
+function fit() {
+  document.querySelectorAll('.zoombox').forEach((box) => {
+    const viz = box.querySelector('.gvz');
+    if (!box.offsetParent) return;
+    viz.style.zoom = '1';
+    const natural = viz.offsetHeight;
+    const z = box.clientWidth / 1000;
+    viz.style.zoom = String(z);
+    box.style.height = Math.ceil(natural * z) + 'px';
+  });
+}
+fit();
+addEventListener('resize', fit);
+</script>
+</body>
+</html>

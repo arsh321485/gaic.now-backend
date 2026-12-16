@@ -13,7 +13,7 @@
   <form class="form" action="22-evidence-saved.html">
     <div class="ft"><span class="gn">g<span class="gai">ai</span>c.now</span> · Evidence</div>
     <div class="fi"><div class="fl"><label for="f_controlId">🧩 Which control?</label><select id="f_controlId"><option value="GOV-01">🏛️ AI governance structure &amp; accountable owner</option><option value="GOV-02">📜 AI policy &amp; acceptable-use standard</option><option value="GOV-03">🎓 AI literacy &amp; staff training</option><option value="INV-01">🗂️ AI system inventory</option><option value="RSK-01">🚦 Risk classification</option><option value="RSK-02">⛔ Prohibited-practice screening</option><option value="RSK-03">🛡️ Risk management system</option><option value="IMP-01">⚖️ Algorithmic / fundamental-rights impact assessment</option><option value="DAT-01">🧬 Data governance &amp; quality</option><option value="DAT-02">🔒 Privacy &amp; personal-data compliance</option><option value="FAIR-01">🎯 Bias &amp; fairness testing</option><option value="TST-01">🧪 Pre-deployment testing &amp; safety report</option><option value="TST-02">🔐 Cybersecurity &amp; robustness</option><option value="DOC-01">📘 Technical documentation</option><option value="DOC-02">🧾 Logging &amp; record-keeping</option><option value="TRN-01">📢 Transparency notice to users</option><option value="TRN-02">🏷️ AI-generated content labelling</option><option value="TRN-03">🌐 Public disclosure / transparency report</option><option value="HUM-01">🧑‍⚖️ Human oversight &amp; intervention</option><option value="HUM-02" selected>🙋 Contest, appeal &amp; opt-out rights</option><option value="MON-01">📈 Post-deployment monitoring</option><option value="INC-01">🚨 Incident management &amp; regulator reporting</option><option value="REG-01">🗳️ Regulatory registration / filing</option><option value="REG-02">🏅 Conformity assessment / third-party audit / certification</option><option value="VEN-01">🤝 Third-party &amp; vendor AI management</option><option value="MS-01">🧭 AI management system scope &amp; context</option><option value="MS-02">🎯 AI objectives &amp; change planning</option><option value="MS-03">🔍 Internal audit of the AI management system</option><option value="MS-04">♻️ Management review &amp; corrective action</option></select></div><div class="fl"><label for="f_status">📍 Status</label><select id="f_status"><option value="implemented" selected>✅ Implemented</option><option value="partial">🟨 Partly in place</option><option value="planned">🗓️ Planned</option><option value="na">➖ Not applicable</option></select></div><div class="fl"><label for="f_link">🔗 Link to the proof</label><input id="f_link" type="text" value="https://wiki.example.com/bias-audit-2026" placeholder="https://…"></div><div class="fl"><label for="f_note">📝 Note</label><textarea id="f_note" placeholder=""></textarea></div></div>
-    <div class="fa"><button class="bt pri" type="submit">Save ✅</button></div>
+    <div class="fa"><a class="bt" href="20-system-assessment.html" onclick="if(history.length>1){history.back();return false}">← Back</a><button class="bt pri" type="submit">Save ✅</button></div>
   </form>
 </main>
 <script>
@@ -25,6 +25,22 @@ document.querySelectorAll('.ms').forEach((box) => {
     if (!multi) box.querySelectorAll('button').forEach((x) => { if (x !== b) x.setAttribute('aria-pressed', 'false'); });
     b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') === 'true' ? 'false' : 'true');
   });
+});
+</script>
+<script>
+// The evidence form opens for the control on the button that was pressed: ?scope=org|sys&control=<id>
+const q = new URLSearchParams(location.search);
+const scope = q.get('scope') === 'org' ? 'org' : 'sys';
+const sel = document.getElementById('f_controlId');
+if (q.get('control') && [...sel.options].some((o) => o.value === q.get('control'))) {
+  sel.value = q.get('control');
+  document.getElementById('f_link').value = '';
+}
+document.querySelector('.ft').insertAdjacentHTML('beforeend', scope === 'org' ? ' · Organisation-wide' : ' · CV Screening Assistant');
+document.querySelector('form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const status = document.getElementById('f_status').value;
+  location.href = '22-evidence-saved.html?' + new URLSearchParams({ scope, control: sel.value, status });
 });
 </script>
 </body>

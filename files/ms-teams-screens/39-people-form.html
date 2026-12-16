@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>39 · Add or change people</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700;800&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="screen.css">
+</head>
+<body style="background:#f5f5f5">
+<main class="stage">
+  <form class="form" action="40-people-saved.html">
+    <div class="ft"><span class="gn">g<span class="gai">ai</span>c.now</span> · People</div>
+    <div class="fi"><div class="intro">👥 Pick people and the role they should have. <span class="gn">g<span class="gai">ai</span>c.now</span> adds them to the right channels.</div><div class="fl"><span class="lb">👥 People</span><div class="ms" data-multi="1"><button type="button" aria-pressed="false" data-v="UADMIN">@Dana <small>Head of Risk</small></button><button type="button" aria-pressed="true" data-v="UCOMP">@Sam <small>Compliance lead</small></button><button type="button" aria-pressed="false" data-v="UOWN">@Lee <small>Data science lead</small></button><button type="button" aria-pressed="false" data-v="UOWN2">@Priya <small>Product owner</small></button><button type="button" aria-pressed="false" data-v="UVIEW">@Alex <small>CFO</small></button><button type="button" aria-pressed="false" data-v="UNEW">@Jordan <small>New joiner</small></button></div></div><div class="fl"><label for="f_role">🔑 Give them this role</label><select id="f_role" name="role"><option value="compliance" selected>🛡️ Compliance</option><option value="contributor">🧑‍💻 Contributor (AI system owner)</option><option value="viewer">👀 Viewer</option><option value="admin">🔑 Admin</option></select></div><label class="chk2"><input type="checkbox" name="welcome" checked>👋 Send them a welcome message</label></div>
+    <div class="fa"><a class="bt" href="32-people-roles.html" onclick="if(history.length>1){history.back();return false}">← Back</a><button class="bt pri" type="submit">Save ✅</button></div>
+  </form>
+</main>
+<script>document.querySelector('form').addEventListener('submit', (e) => { e.preventDefault(); location.href = '40-people-saved.html'; });</script>
+<script>
+document.querySelectorAll('.ms').forEach((box) => {
+  const multi = box.dataset.multi === '1';
+  box.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (!multi) box.querySelectorAll('button').forEach((x) => { if (x !== b) x.setAttribute('aria-pressed', 'false'); });
+    b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') === 'true' ? 'false' : 'true');
+  });
+});
+</script>
+</body>
+</html>

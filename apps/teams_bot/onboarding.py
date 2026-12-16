@@ -25,7 +25,7 @@ from datetime import timedelta
 from django.conf import settings
 from django.utils import timezone
 
-from . import bot_api, regulations
+from . import bot_api, documents, policy, regulations
 from .models import TeamsWorkspace
 
 logger = logging.getLogger(__name__)
@@ -263,10 +263,7 @@ def regions_plan_card(state, error=None):
             _error(error),
             _admin_note(),
         ],
-        [
-            _go("← Back", 1, state, keep_inputs=False),
-            _go("Continue to Microsoft Teams", 3, state, primary=True),
-        ],
+        [_go("Continue to Microsoft Teams", 3, state, primary=True)],
     )
 
 
@@ -297,10 +294,7 @@ def signup_card(state, error=None):
             ),
             _error(error),
         ],
-        [
-            _go("← Back", 2, state, keep_inputs=False),
-            _go("Add to Microsoft Teams →", 4, state, primary=True),
-        ],
+        [_go("Add to Microsoft Teams →", 4, state, primary=True)],
     )
 
 
@@ -328,10 +322,7 @@ def consent_card(state, error=None):
             ),
             _error(error),
         ],
-        [
-            _go("Cancel", 3, state, keep_inputs=False),
-            _go("Accept", 5, state, primary=True),
-        ],
+        [_go("Accept", 5, state, primary=True)],
     )
 
 
@@ -1124,8 +1115,8 @@ def control_panel_card(state, error=None):
             "spacing": "Medium",
             "actions": [
                 _go("🏅 ISO 42001 readiness", 26, state, keep_inputs=False),
-                _soon("🌍 Region reports", 14, state),
-                _go("📜 AI policy", 8, state, keep_inputs=False),
+                _go("🌍 Region reports", 33, state, keep_inputs=False),
+                _go("📜 AI policy", 34, state, keep_inputs=False),
                 _go("✅ Starter checklist", 27, state, keep_inputs=False),
                 _go("📋 My tasks", 23, state, keep_inputs=False),
             ],
@@ -1135,7 +1126,7 @@ def control_panel_card(state, error=None):
         body,
         [
             _go("➕ Register AI system", 19, state, primary=True, keep_inputs=False),
-            _go("👥 People and roles", 11, {**state, "review": False}, keep_inputs=False),
+            _go("👥 People and roles", 32, state, keep_inputs=False),
             _go("🗺️ Region briefing", 18, state, keep_inputs=False),
             _go("📊 Compliance report", 25, state, keep_inputs=False),
             _soon("⚙️ Settings", 14, state),
@@ -1228,7 +1219,7 @@ def reports_welcome_card(state, error=None):
     )
 
 
-WELCOME_CARDS = (governance_welcome_card, alerts_welcome_card, reports_welcome_card)
+WELCOME_SCREENS = (15, 16, 17)
 
 
 def _post_welcome_cards(service_url, tenant_id, state):
@@ -1240,16 +1231,16 @@ def _post_welcome_cards(service_url, tenant_id, state):
     if workspace.onboarding.get("welcome_posted_at"):
         return
     portable = _portable(state)
-    for build in WELCOME_CARDS:
+    for screen in WELCOME_SCREENS:
         try:
             bot_api.post_to_channel(
                 service_url,
                 tenant_id,
                 workspace.dashboard_channel_id,
-                bot_api.card_activity(build(dict(portable))),
+                bot_api.card_activity(show(screen, dict(portable))),
             )
         except Exception:
-            logger.exception("Posting %s failed for %s", build.__name__, tenant_id)
+            logger.exception("Posting welcome card %s failed for %s", screen, tenant_id)
     _save(tenant_id, state, welcome_posted_at=_now())
 
 
@@ -1319,7 +1310,7 @@ def region_briefing_card(state, error=None):
     """Screen 18: what applies where you operate."""
     regions = _org_regions(state)
     laws = regulations.laws_for(regions)
-    covered = sorted({law["region"] for law in laws}, key=regions.index)
+    covered = [r for r in regions if regulations.laws_for([r])]
     body = [
         _header(state),
         _title("What applies where you operate"),
@@ -1333,6 +1324,7 @@ def region_briefing_card(state, error=None):
     for region in covered:
         short, name = _region_label(region)
         region_laws = regulations.laws_for([region])
+        steps = CHECKLISTS.get(region, [])
         body.append(
             {
                 "type": "Container",
@@ -1367,10 +1359,13 @@ def region_briefing_card(state, error=None):
                         )
                         for law in region_laws
                     ],
-                    _text("First steps", weight="Bolder", spacing="Medium"),
-                    _text(
-                        "\n".join(f"☐ {step}" for step, _ in CHECKLISTS.get(region, [])),
-                        spacing="Small",
+                    *(
+                        [
+                            _text("First steps", weight="Bolder", spacing="Medium"),
+                            _text("\n".join(f"☐ {step}" for step, _ in steps), spacing="Small"),
+                        ]
+                        if steps
+                        else []
                     ),
                 ],
             }
@@ -1388,16 +1383,31 @@ def region_briefing_card(state, error=None):
     )
 
 
+LIBRARY_LISTED = 8
+LIBRARY_BUTTONS_PER_ROW = 3
+
+
+def _law_flag(law):
+    """The flag for a law's buttons: its country's (US states use the US flag)."""
+    flags = {code: flag for code, _, flag, _ in REGIONS}
+    return flags.get(law["region"].split("-")[0], "🌐")
+
+
 def regulation_library_card(state, error=None):
-    """Screen 28: the laws for the organisation's regions."""
-    regions = _org_regions(state)
-    laws = regulations.laws_for(regions)
-    lines = []
-    for law in laws:
-        short, name = _region_label(law["region"])
-        icon = regulations.STATUS[law["status"]][0]
-        lines.append(f"{icon} **{law['name']}** – {short} {name} · `{law['code']}`")
+    """Screen 28: every law in the gaic.now library."""
+    laws = regulations.REGULATIONS
+    lines = [
+        f"{regulations.STATUS[law['status']][0]} **{law['name']}** – "
+        f"{law['short']} {law['place']} · `{law['code']}`"
+        for law in laws[:LIBRARY_LISTED]
+    ]
+    if len(laws) > LIBRARY_LISTED:
+        lines.append(f"_and {len(laws) - LIBRARY_LISTED} more_")
     legend = " · ".join(f"{icon} {label.lower()}" for icon, label in regulations.STATUS.values())
+    buttons = [
+        _go(f"{_law_flag(law)} {law['name']}", 29, state, keep_inputs=False, law=law["code"])
+        for law in laws
+    ]
     body = [
         {
             "type": "ColumnSet",
@@ -1411,39 +1421,32 @@ def regulation_library_card(state, error=None):
                 },
             ],
         },
-        _text("\n\n".join(lines) or "No laws for your regions yet.", spacing="Medium"),
-        _missing_regions_note(regions),
+        _text("\n\n".join(lines), spacing="Medium"),
         _text(legend, size="Small", isSubtle=True, spacing="Medium"),
-    ]
-    flags = {code: flag for code, _, flag, _ in REGIONS}
-    return _plain_card(
-        body,
-        [
-            _go(
-                f"{flags[law['region']]} {law['name']}",
-                29,
-                state,
-                keep_inputs=False,
-                law=law["code"],
-            )
-            for law in laws
+        # Teams shows only a few buttons per row, so the laws go in rows of their own.
+        *[
+            {
+                "type": "ActionSet",
+                "spacing": "Small",
+                "actions": buttons[i : i + LIBRARY_BUTTONS_PER_ROW],
+            }
+            for i in range(0, len(buttons), LIBRARY_BUTTONS_PER_ROW)
         ],
-        error,
-        state,
-    )
+    ]
+    return _plain_card(body, [], error, state)
 
 
 def regulation_detail_card(state, error=None):
     """Screen 29: one law: summary, regulator, status, penalties, dates, obligations."""
     law = regulations.BY_CODE.get(state.get("law", "")) or regulations.REGULATIONS[0]
-    short, _ = _region_label(law["region"])
     dates = "\n".join(f"📅 {day} – {what}" for day, what in law["key_dates"])
-    obligations = "\n\n".join(
-        f"🔹 {refs}: {text} → {iso}" for refs, text, iso, _ in law["obligations"]
-    )
+    obligations = [f"🔹 {refs}: {duty} → ISO {iso}" for refs, duty, iso, *_ in law["obligations"]]
+    more = law["obligation_count"] - len(law["obligations"])
+    if more > 0:
+        obligations.append(f"_and {more} more_")
     body = [
         _header(state),
-        _title(f"{short} · {law['name']}"),
+        _title(f"{law['short']} · {law['name']}"),
         _text(law["summary"], spacing="Medium"),
         {
             "type": "FactSet",
@@ -1456,18 +1459,25 @@ def regulation_detail_card(state, error=None):
         },
         _text("Key dates", weight="Bolder", spacing="Medium"),
         _text(dates, spacing="Small"),
+        *[
+            _text(f"_{note}_", size="Small", isSubtle=True, spacing="Small")
+            for note in law["notes"]
+        ],
         _text(
-            f"**Obligations ({len(law['obligations'])})** · mapped to ISO/IEC 42001",
+            f"**Obligations ({law['obligation_count']})** · mapped to ISO/IEC 42001",
             spacing="Medium",
         ),
-        _text(obligations, spacing="Small"),
+        _text("\n\n".join(obligations), spacing="Small"),
     ]
-    return _plain_card(
-        body,
-        [_go("📚 Regulation library", 28, state, keep_inputs=False)],
-        error,
-        state,
-    )
+    if law["open_items"]:
+        body.append(
+            _text(
+                f"**Open items:** {' · '.join(law['open_items'])}",
+                size="Small",
+                spacing="Medium",
+            )
+        )
+    return _plain_card(body, [], error, state)
 
 
 def deadlines_card(state, error=None):
@@ -1696,10 +1706,11 @@ def system_assessment_card(state, error=None):
     traits = _system_traits(state)
     laws = _system_laws(state)
     prohibited = [title[2:] for value, title in TRAITS if value in PROHIBITED & traits]
+    tiers = {law["code"]: regulations.tier(law, state.get("sys_decisions"), traits) for law in laws}
     if prohibited:
-        highest = "⛔ Possibly prohibited"
+        highest = regulations.TIERS[0]
     elif laws:
-        highest = laws[0]["tier"]
+        highest = min(tiers.values(), key=regulations.TIERS.index)
     else:
         highest = "Not yet classified"
     count = len(laws) + 1  # and ISO/IEC 42001
@@ -1754,7 +1765,9 @@ def system_assessment_card(state, error=None):
         obligations = regulations.obligations_for(law, traits)
         body.append(
             _assessment_block(
-                law["name"], law["tier"], [(refs, text) for refs, text, *_ in obligations]
+                law["name"],
+                tiers[law["code"]],
+                [(refs, text) for refs, text, *_ in obligations],
             )
         )
     body.append(_assessment_block(regulations.ISO_NAME, "Framework", regulations.ISO_42001))
@@ -1862,24 +1875,31 @@ def _is_done(evidence, code, system=""):
     return evidence.get((code, system), {}).get("status") in DONE_STATUS
 
 
+def _system_state(system):
+    """A saved system's answers as card state (sys_* keys)."""
+    return {key: system.get(key.removeprefix("sys_")) for key in SYSTEM_FIELDS}
+
+
 def _with_latest_system(state):
     """Without a system on the card (e.g. from the control panel), use the latest one."""
     if not state.get("sys_id"):
         workspace = _workspace(state)
         systems = (workspace.onboarding if workspace else {}).get("systems", [])
         if systems:
-            state.update({key: systems[-1].get(key.removeprefix("sys_")) for key in SYSTEM_FIELDS})
+            state.update(_system_state(systems[-1]))
     return state
 
 
 def _next_actions(state):
     """The controls still to do for the system and the organisation, best first."""
-    names = {law["code"]: law["name"] for law in _system_laws(state)}
+    laws = _system_laws(state)
+    traits = _system_traits(state)
+    names = {law["code"]: law["name"] for law in laws}
     names["iso"] = regulations.ISO_NAME
     evidence = _evidence(state)
     actions = []
-    for code, scope, closes in regulations.ACTIONS:
-        closed = {law: n for law, n in closes.items() if law in names}
+    for code, scope in regulations.ACTIONS:
+        closed = regulations.closes(code, laws, traits)
         if scope == "system" and not state.get("sys_id"):
             continue
         if not closed or _is_done(evidence, code, _evidence_for(state, scope)):
@@ -1898,7 +1918,7 @@ def _next_actions(state):
                 "laws": [names[law] for law in names if law in closed],
             }
         )
-    return actions
+    return sorted(actions, key=lambda action: -action["closes"])
 
 
 def _start_evidence(state):
@@ -1953,9 +1973,10 @@ def record_evidence_card(state, error=None):
 
 
 def evidence_saved_card(state, error=None):
-    """Screen 22: evidence saved."""
+    """Screen 22: evidence saved (screen 35 when the control was marked not applicable)."""
     icon, name = regulations.CONTROL.get(state.get("ev_control"), ("🧩", "Control"))
     status = {value: words for value, _, words in EVIDENCE_STATUS}.get(state.get("ev_status"), "")
+    mark = "➖" if state.get("ev_status") == "na" else "✅"
     actions = [_go("📋 Next task", 23, state, primary=True, keep_inputs=False)]
     if state.get("ev_scope") == "system":
         actions.append(_go("🔎 Open assessment", 20, state, keep_inputs=False))
@@ -1964,7 +1985,7 @@ def evidence_saved_card(state, error=None):
     return _card(
         [
             _text(
-                f"✅ {icon} **{name}** marked **{status}** for {_evidence_subject(state)}.",
+                f"{mark} {icon} **{name}** marked **{status}** for {_evidence_subject(state)}.",
                 size="Medium",
             ),
             _notice(state),
@@ -1974,13 +1995,15 @@ def evidence_saved_card(state, error=None):
     )
 
 
-def _task_buttons(number, code, scope, screen, state):
+def _task_buttons(number, code, scope, state):
+    """A task's buttons; `number` is None when it is the only one left."""
+    prefix = f"{number} · " if number else ""
     return {
         "type": "ActionSet",
         "spacing": "Small",
         "actions": [
             _go(
-                f"{number} · 🧾 Record evidence",
+                f"{prefix}🧾 Record evidence",
                 21,
                 state,
                 keep_inputs=False,
@@ -1988,13 +2011,12 @@ def _task_buttons(number, code, scope, screen, state):
                 scope=scope,
             ),
             _go(
-                f"{number} · ➖ Not applicable",
+                f"{prefix}➖ Not applicable",
                 "na",
                 state,
                 keep_inputs=False,
                 control=code,
                 scope=scope,
-                screen=screen,
             ),
         ],
     }
@@ -2021,8 +2043,9 @@ def my_tasks_card(state, error=None):
                 isSubtle=True,
                 spacing="None",
             ),
-            _task_buttons(number, task["code"], task["scope"], 23, state),
+            _task_buttons(number, task["code"], task["scope"], state),
         ]
+    reset = _go("↺ Start the tasks again", "reset", state, keep_inputs=False)
     if tasks:
         body.append(
             _text(
@@ -2032,9 +2055,11 @@ def my_tasks_card(state, error=None):
                 spacing="Large",
             )
         )
-    else:
-        body.append(_text("🎉 No open tasks. Everything is recorded.", spacing="Medium"))
-    return _plain_card(body, [], error, state)
+        return _plain_card(body, [reset], error, state)
+    body[1] = _text("🎉 No open tasks.", size="Large", weight="Bolder")
+    body.append(_text("Every applicable control has evidence.", spacing="Small"))
+    report = _go("📊 Compliance report", 25, state, primary=True, keep_inputs=False)
+    return _plain_card(body, [report, reset], error, state)
 
 
 def _starter_items(state):
@@ -2067,15 +2092,17 @@ def starter_checklist_card(state, error=None):
         )
     else:
         body.append(_text("No starter checklist for your regions yet.", spacing="Medium"))
-    for number, (step, code, region) in enumerate(items, 1):
+    # Only the items still open are numbered; the last one left has plain buttons.
+    left = len(items) - done
+    number = 0
+    for step, code, region in items:
         icon, name = regulations.CONTROL[code]
         finished = _is_done(evidence, code)
+        if not finished and left > 1:
+            number += 1
+        label = f"**{number}** ❌" if not finished and left > 1 else ("✅" if finished else "❌")
         body += [
-            _text(
-                f"**{number}** {'✅' if finished else '❌'} {step}",
-                spacing="Large",
-                separator=True,
-            ),
+            _text(f"{label} {step}", spacing="Large", separator=True),
             _text(
                 f"{icon} {name} · {_region_label(region)[0]}",
                 size="Small",
@@ -2084,7 +2111,7 @@ def starter_checklist_card(state, error=None):
             ),
         ]
         if not finished:
-            body.append(_task_buttons(number, code, "organisation", 27, state))
+            body.append(_task_buttons(number or None, code, "organisation", state))
     return _plain_card(body, [], error, state)
 
 
@@ -2164,30 +2191,45 @@ def _control_scores(evidence):
     return scores
 
 
-def _compliance(state):
-    """Scores and open actions across every registered system and the organisation."""
+def _compliance(state, region=None):
+    """
+    Scores and open actions across every registered system and the organisation; for a
+    region (region reports), only its systems and its own laws count.
+    """
     systems = _saved(state).get("systems", [])
     evidence = _evidence(state)
     names = {"iso": regulations.ISO_NAME}
     for system in systems:
         names.update({law["code"]: law["name"] for law in regulations.laws_for(system["regions"])})
+    if region:
+        own = {law["code"] for law in regulations.laws_for([region])}
+        names = {code: name for code, name in names.items() if code in own}
+        systems = [
+            s for s in systems if own & {law["code"] for law in regulations.laws_for(s["regions"])}
+        ]
+    all_laws = [regulations.BY_CODE[code] for code in names if code != "iso"]
+    all_traits = {t for system in systems for t in _system_traits(_system_state(system))}
     totals = dict.fromkeys(names, 0.0)
     done = dict.fromkeys(names, 0.0)
     open_actions = []
-    for code, scope, closes in regulations.ACTIONS:
+    for code, scope in regulations.ACTIONS:
         if scope == "system":
             targets = [
                 (
                     system["id"],
                     system.get("name") or "AI system",
-                    {"iso"} | {law["code"] for law in regulations.laws_for(system["regions"])},
+                    regulations.closes(
+                        code,
+                        regulations.laws_for(system["regions"]),
+                        _system_traits(_system_state(system)),
+                    ),
                 )
                 for system in systems
             ]
         else:
-            targets = [("", "Organisation-wide", set(names))]
-        for system_id, applies, laws in targets:
-            closed = {law: n for law, n in closes.items() if law in laws}
+            targets = [("", "Organisation-wide", regulations.closes(code, all_laws, all_traits))]
+        for system_id, applies, closed in targets:
+            closed = {law: n for law, n in closed.items() if law in names}
             status = evidence.get((code, system_id), {}).get("status")
             if not closed or status == "na":
                 continue
@@ -2218,10 +2260,11 @@ def _compliance(state):
     return {
         "percent": _percent(sum(done.values()), sum(totals.values())),
         "by_law": [(names[law], _percent(done[law], totals[law])) for law in names],
-        "open": open_actions,
+        "open": sorted(open_actions, key=lambda action: -action["closes"]),
         "systems": len(systems),
         "high_risk": sum(bool(PROHIBITED & set(s.get("traits") or [])) for s in systems),
         "areas": sorted(areas, key=lambda area: area[1])[:WEAKEST_AREAS_SHOWN],
+        "all_areas": areas,
         "iso": _iso_readiness(scores),
     }
 
@@ -2241,7 +2284,7 @@ def _iso_readiness(scores):
 
 def _report_top(state, title, subtitle):
     """The dark banner of the report and digest: title, organisation and date, score."""
-    report = _compliance(state)
+    report = _compliance(state, state.get("report_region"))
     return report, [
         _header(state, title),
         _text(
@@ -2319,7 +2362,9 @@ def _action_lines(actions, closes=True):
 
 def compliance_report_card(state, error=None):
     """Screen 25: compliance report for the organisation."""
-    report, body = _report_top(state, "Compliance report", "Compliance level")
+    region = state.get("report_region")
+    heading = f"Compliance report · {' '.join(_region_label(region))}" if region else ""
+    report, body = _report_top(state, heading or "Compliance report", "Compliance level")
     iso_percent, _ = report["iso"]
     body += [
         _tiles(
@@ -2349,8 +2394,11 @@ def compliance_report_card(state, error=None):
     return _plain_card(
         body,
         [
-            _go("🏅 ISO 42001", 26, state, primary=True, keep_inputs=False),
-            _go("🎯 All gaps", 24, state, keep_inputs=False),
+            {
+                **documents.open_action("📄 Open full report", state.get("tenant", ""), "report"),
+                "style": "positive",
+            },
+            _go("🏅 ISO 42001", 26, state, keep_inputs=False),
         ],
         error,
         state,
@@ -2363,8 +2411,14 @@ def _iso_next(scores):
     for ref, codes in regulations.ISO_CONTROLS.items():
         for code in codes:
             refs.setdefault(code, []).append(ref)
+    # How many laws in the library have duties this control closes.
     laws = {
-        code: [law for law in closes if law != "iso"] for code, _, closes in regulations.ACTIONS
+        code: [
+            law["code"]
+            for law in regulations.REGULATIONS
+            if any(regulations.ISO_TO_CONTROL.get(o[2]) == code for o in law["obligations"])
+        ]
+        for code, *_ in regulations.CONTROLS
     }
     open_codes = [
         code
@@ -2390,7 +2444,7 @@ def iso_readiness_card(state, error=None):
         icon, name = regulations.CONTROL[code]
         also = f" · also closes duties in {laws} law{'s' if laws != 1 else ''}" if laws else ""
         lines.append(f"**{number}** {icon} **{name}**\n\nISO {', '.join(refs)}{also}")
-    scope = {code: scope for code, scope, _ in regulations.ACTIONS}
+    scope = dict(regulations.ACTIONS)
     body = [
         _header(state, "ISO/IEC 42001 readiness"),
         _text(
@@ -2442,7 +2496,14 @@ def iso_readiness_card(state, error=None):
             spacing="Medium",
         ),
     ]
-    buttons = []
+    buttons = [
+        {
+            **documents.open_action(
+                "📄 Statement of Applicability", state.get("tenant", ""), "soa"
+            ),
+            "style": "positive",
+        }
+    ]
     for code, *_ in actions[:2]:
         icon, name = regulations.CONTROL[code]
         system_wide = scope.get(code) == "system" and state.get("sys_id")
@@ -2512,8 +2573,478 @@ def digest_for(tenant_id):
     """The weekly digest for an organisation, from what its setup saved."""
     saved = _saved({"tenant": tenant_id})
     setup = saved.get("setup") or saved.get("signup") or {}
-    return weekly_digest_card(
-        {"tenant": tenant_id, "org": setup.get("org", ""), "regions": setup.get("regions", [])}
+    return show(
+        31, {"tenant": tenant_id, "org": setup.get("org", ""), "regions": setup.get("regions", [])}
+    )
+
+
+# --- people and roles, region reports (screens 32, 33, 39, 40) --------------------------
+# Roles are kept in the team setup saved on screen 13 (team_setup): admins, compliance,
+# owners (contributors) and viewers. Changing a person's role moves them between lists.
+
+ROLE_GROUPS = [
+    ("admin", "🔑 Admin", "admins"),
+    ("compliance", "🛡️ Compliance", "compliance"),
+    ("contributor", "🧑‍💻 Contributor", "owners"),
+    ("viewer", "👀 Viewer", "viewers"),
+]
+ROLE_CHOICES = [
+    ("compliance", "🛡️ Compliance"),
+    ("contributor", "🧑‍💻 Contributor (AI system owner)"),
+    ("viewer", "👀 Viewer"),
+    ("admin", "🔑 Admin"),
+]
+ROLE_KEY = {role: key for role, _, key in ROLE_GROUPS}
+
+
+def _team_setup(state):
+    """The saved roles, or just the person setting up as admin before setup is finished."""
+    saved = _saved(state).get("team_setup") or {}
+    return {
+        key: list(saved.get(key) or ([_person(state)] if key == "admins" else []))
+        for _, _, key in ROLE_GROUPS
+    } | {"default_role": saved.get("default_role", "contributor")}
+
+
+def _roles_body(state, team_setup):
+    body = []
+    for _, label, key in ROLE_GROUPS:
+        people = team_setup[key]
+        body += [
+            _text(f"**{label}** ({len(people)})", spacing="Medium"),
+            _text(
+                ", ".join(p.get("name") or "Someone" for p in people) or "Nobody yet",
+                isSubtle=not people,
+                spacing="None",
+            ),
+        ]
+    body.append(
+        _text(
+            f"Everyone else who uses gaic.now gets the **{team_setup['default_role']}** role.",
+            size="Small",
+            isSubtle=True,
+            spacing="Large",
+        )
+    )
+    return body
+
+
+def _people_buttons(state):
+    return [
+        _go("➕ Add or change people", 39, state, primary=True, keep_inputs=False),
+        _go("⬅️ Control panel", 14, state, keep_inputs=False),
+    ]
+
+
+def people_roles_card(state, error=None):
+    """Screen 32: who has which role."""
+    body = [_header(state), _title("👥 People and roles"), *_roles_body(state, _team_setup(state))]
+    return _plain_card(body, _people_buttons(state), error, state)
+
+
+def people_form_card(state, error=None):
+    """Screen 39: give people a role."""
+    members = _team_members(state)
+    return _card(
+        [
+            _form_title("People"),
+            _text(
+                "👥 Pick people and the role they should have. gaic.now adds them to the "
+                "right channels.",
+                spacing="Small",
+            ),
+            _label("👥 People"),
+            _choice(
+                "people",
+                list(members.items()),
+                state.get("people", []),
+                multi=True,
+                placeholder="Pick people from your team",
+            ),
+            _label("🔑 Give them this role"),
+            _choice("role", ROLE_CHOICES, state.get("role", "compliance"), style="expanded"),
+            {
+                "type": "Input.Toggle",
+                "id": "notify",
+                "title": "👋 Send them a welcome message",
+                "value": "true" if state.get("notify", True) else "false",
+                "valueOn": "true",
+                "valueOff": "false",
+                "spacing": "Medium",
+            },
+            _error(error),
+        ],
+        [_go("Save ✅", 40, state, primary=True)],
+    )
+
+
+def people_saved_card(state, error=None):
+    """Screen 40: the roles after a change."""
+    members = _team_members(state)
+    names = ", ".join(f"**{members.get(uid, 'Someone')}**" for uid in state.get("people", []))
+    verb = "now has" if len(state.get("people", [])) == 1 else "now have"
+    body = [
+        _header(state),
+        _title("👥 People and roles"),
+        _text(f"✓ {names} {verb} the **{state.get('role', '')}** role.", spacing="Small"),
+        *_roles_body(state, _team_setup(state)),
+    ]
+    return _plain_card(body, _people_buttons(state), error, state)
+
+
+def _people_change_error(state):
+    """Why the role change on screen 39 can't be saved, if it can't."""
+    if not state.get("people"):
+        return "Pick at least one person."
+    if state.get("role") != "admin":
+        admins = {p["aad"] for p in _team_setup(state)["admins"]}
+        if admins and admins <= set(state["people"]):
+            return "Keep at least one admin."
+    return None
+
+
+def _save_people(tenant_id, state, service_url):
+    """Move the picked people into the chosen role and save the team setup."""
+    members = _team_members(state)
+    team_setup = _team_setup(state)
+    picked = set(state["people"])
+    for _, _, key in ROLE_GROUPS:
+        team_setup[key] = [p for p in team_setup[key] if p.get("aad") not in picked]
+    team_setup[ROLE_KEY[state["role"]]] += [
+        {"aad": uid, "name": members.get(uid, "")} for uid in state["people"]
+    ]
+    saved = _saved({"tenant": tenant_id}).get("team_setup") or {}
+    _save(tenant_id, state, team_setup={**saved, **team_setup})
+    if state.get("notify"):
+        names = [members.get(uid, "") for uid in state["people"]]
+        _in_background(_welcome_people, service_url, tenant_id, names)
+
+
+def _welcome_people(service_url, tenant_id, names):
+    """Greet people given a role, in GAIC Dashboard."""
+    workspace = TeamsWorkspace.objects.filter(tenant_id=tenant_id).first()
+    if not (workspace and workspace.dashboard_channel_id and service_url):
+        return
+    try:
+        bot_api.post_to_channel(
+            service_url,
+            tenant_id,
+            workspace.dashboard_channel_id,
+            {"type": "message", "text": f"👋 Welcome to gaic.now, {', '.join(names)}!"},
+        )
+    except Exception:
+        logger.exception("Welcome message failed for %s", tenant_id)
+
+
+def region_reports_card(state, error=None):
+    """Screen 33: compliance by region, each scored against its own laws only."""
+    regions = [r for r in _org_regions(state) if regulations.laws_for([r])]
+    body = [
+        _header(state, "Compliance by region"),
+        _text(
+            f"{state.get('org') or 'Your organisation'} · {timezone.localdate():%d %b %Y}",
+            size="Small",
+            isSubtle=True,
+            horizontalAlignment="Right",
+            spacing="Small",
+        ),
+        _title("Compliance by region"),
+        _text("Each region is scored only against its own laws.", isSubtle=True, spacing="Small"),
+    ]
+    for region in regions:
+        report = _compliance(state, region)
+        systems = report["systems"]
+        body.append(
+            {
+                "type": "ColumnSet",
+                "spacing": "Medium",
+                "separator": True,
+                "columns": [
+                    {
+                        "type": "Column",
+                        "width": "auto",
+                        "items": [
+                            _text(
+                                f"{report['percent']}%",
+                                size="ExtraLarge",
+                                weight="Bolder",
+                                color="Accent",
+                            )
+                        ],
+                    },
+                    {
+                        "type": "Column",
+                        "width": "stretch",
+                        "verticalContentAlignment": "Center",
+                        "items": [
+                            _text(f"**{' '.join(_region_label(region))}**"),
+                            _text(
+                                f"{systems} AI system{'s' if systems != 1 else ''} · "
+                                f"{_level(report['percent'])[2:]}",
+                                size="Small",
+                                isSubtle=True,
+                                spacing="None",
+                            ),
+                        ],
+                    },
+                ],
+            }
+        )
+    if not regions:
+        body.append(_text("No laws for your regions yet.", spacing="Medium"))
+    return _plain_card(
+        body,
+        [
+            _go(
+                f"📊 {_region_label(region)[0]} report",
+                25,
+                state,
+                keep_inputs=False,
+                region=region,
+            )
+            for region in regions
+        ],
+        error,
+        state,
+    )
+
+
+# --- the AI policy (screens 34, 36, 37, 38) ---------------------------------------------
+# The policy is built from the setup answers (policy.py); sections edited on screen 37 are
+# saved as `policy_edits`, approval as `policy_approved`. Open and Download use signed
+# links to the documents (documents.py).
+
+POLICY_FIELDS = ("owner", "approver", "report_to", "chair", "effective", "iso_months")
+POLICY_FIELDS += ("entities", "tools", "other_tools")
+FIELD_TABLE = ["Field", "Value"]
+EDIT_MAX = 5000
+
+
+def _policy_details(state):
+    """The setup answers the policy is written from: saved ones, then this card's."""
+    saved = _saved(state)
+    details = {**(saved.get("setup") or {})}
+    details.update({k: state[k] for k in SETUP_FIELDS if state.get(k) not in (None, "", [])})
+    return details
+
+
+def _policy(state):
+    saved = _saved(state)
+    return policy.build(_policy_details(state), saved.get("systems", []), saved.get("policy_edits"))
+
+
+def _section(state):
+    sections = _policy(state)
+    return next((s for s in sections if s["id"] == state.get("section")), sections[0])
+
+
+def ai_policy_card(state, error=None):
+    """Screen 34: the organisation's AI governance policy."""
+    _with_defaults(state)
+    sections = _policy(state)
+    approved = _saved(state).get("policy_approved")
+    org = state.get("org") or "your organisation"
+    status = (
+        f"✓ Approved by {approved['approver']} on {approved['at'][:10]}"
+        if approved
+        else "✓ Ready · draft for approval"
+    )
+    lines = []
+    for section in sections:
+        number, name = policy.number_and_name(section)
+        edited = " ✏️" if section["edited"] else ""
+        lines.append(f"**{number}** {name}{edited} · ISO 42001 {section['iso']}")
+    regions = " · ".join(" ".join(_region_label(r)) for r in _org_regions(state))
+    body = [
+        _header(state, "AI governance policy"),
+        _text(
+            f"{state.get('org') or 'Your organisation'} · {timezone.localdate():%d %b %Y}",
+            size="Small",
+            isSubtle=True,
+            horizontalAlignment="Right",
+            spacing="Small",
+        ),
+        _text(status, color="Good", weight="Bolder", spacing="Medium"),
+        _title("Your AI governance policy"),
+        _text(
+            f"13 sections and 3 annexes tailored to {org}, each mapped to ISO/IEC 42001.",
+            spacing="Small",
+        ),
+        _text(regions, isSubtle=True, spacing="Small"),
+        _text("\n\n".join(lines), spacing="Medium"),
+    ]
+    tenant = state.get("tenant", "")
+    actions = [
+        documents.open_action("📄 Open the policy", tenant, "policy"),
+        documents.open_action("📝 Download Word", tenant, "policy-docx"),
+        _go("✏️ Edit a section", 36, state, keep_inputs=False),
+        _go("⚙️ Change policy details", 38, state, keep_inputs=False),
+    ]
+    if not approved:
+        actions.append(_go("🧾 Mark the policy as approved", "approve", state, keep_inputs=False))
+    return _plain_card(body, actions, error, state)
+
+
+def policy_edit_card(state, error=None):
+    """Screen 36: pick the part of the policy to change."""
+    sections = _policy(state)
+    choices = [(s["id"], s["title"]) for s in sections]
+    return _card(
+        [
+            _form_title("Edit your AI policy"),
+            _text(
+                "✏️ Pick the part of your policy to change. You can edit every section, "
+                "including document control, scope and governance roles.",
+                spacing="Small",
+            ),
+            _label("📑 Section"),
+            _choice("section", choices, state.get("section") or sections[0]["id"]),
+            _error(error),
+        ],
+        [_go("Next ➡️", 37, state, primary=True)],
+    )
+
+
+def _block_inputs(index, block):
+    """The inputs that edit one block of a policy section."""
+    kind = block[0]
+    key = f"b{index}"
+    if kind == "table" and block[1] == FIELD_TABLE:
+        return [
+            item
+            for number, (field, value) in enumerate(block[2])
+            for item in (_label(f"🗂️ {field}"), _field(f"{key}_{number}", value, max_length=500))
+        ]
+    if kind == "table":
+        rows = "\n".join(" | ".join(row) for row in block[2])
+        label = f"📊 Table: {' | '.join(block[1])} (one row per line, columns separated by |)"
+        return [_label(label), _field(key, rows, multiline=True, max_length=EDIT_MAX)]
+    if kind in ("ul", "ol", "levels"):
+        label = "🏛️ Levels (one per line)" if kind == "levels" else "📋 List (one item per line)"
+        return [
+            _label(label),
+            _field(key, "\n".join(block[1]), multiline=True, max_length=EDIT_MAX),
+        ]
+    label = {"h3": "🔠 Heading", "note": "📝 Note"}.get(kind, f"✏️ Paragraph {index + 1}")
+    return [_label(label), _field(key, block[1], multiline=kind == "p", max_length=EDIT_MAX)]
+
+
+def policy_section_card(state, error=None):
+    """Screen 37: edit one section of the policy."""
+    section = _section(state)
+    state["section"] = section["id"]
+    body = [
+        _form_title("Edit your AI policy"),
+        _text(
+            f"✏️ **{section['title']}**. Change any text below; the policy is rewritten as "
+            "soon as you save. Use **double asterisks** for bold.",
+            spacing="Small",
+        ),
+        _label("🔤 Section title"),
+        _field("sec_title", section["title"], max_length=200),
+    ]
+    for index, block in enumerate(section["blocks"]):
+        body += _block_inputs(index, block)
+    body += [
+        {
+            "type": "Input.Toggle",
+            "id": "restore",
+            "title": "↩️ Restore this section to the gaic.now text",
+            "value": "false",
+            "valueOn": "true",
+            "valueOff": "false",
+            "spacing": "Large",
+        },
+        _error(error),
+    ]
+    return _card(body, [_go("Save and update 📜", "policy_save", state, primary=True)])
+
+
+def _edited_blocks(section, data):
+    """The section's blocks with the text sent from screen 37."""
+    blocks = []
+    for index, block in enumerate(section["blocks"]):
+        kind, key = block[0], f"b{index}"
+        if kind == "table" and block[1] == FIELD_TABLE:
+            rows = [
+                [field, str(data.get(f"{key}_{n}", value)).strip()[:500]]
+                for n, (field, value) in enumerate(block[2])
+            ]
+            blocks.append([kind, block[1], rows])
+            continue
+        if key not in data:
+            blocks.append(list(block))
+            continue
+        value = str(data[key])[:EDIT_MAX]
+        lines = [line.strip() for line in value.splitlines() if line.strip()]
+        if kind == "table":
+            width = len(block[1])
+            rows = [([c.strip() for c in line.split("|")] + [""] * width)[:width] for line in lines]
+            blocks.append([kind, block[1], rows])
+        elif kind in ("ul", "ol", "levels"):
+            blocks.append([kind, lines])
+        else:
+            blocks.append([kind, value.strip()])
+    return blocks
+
+
+def _save_policy_section(tenant_id, state, data):
+    """Save (or, with Restore, drop) the edit of the section on screen 37."""
+    section = _section(state)
+    edits = dict(_saved(state).get("policy_edits") or {})
+    if data.get("restore") == "true":
+        edits.pop(section["id"], None)
+        state["notice"] = f"↩️ {section['title']} is back to the gaic.now text."
+    else:
+        title_text = str(data.get("sec_title", section["title"])).strip()[:200]
+        edits[section["id"]] = {
+            "title": title_text or section["title"],
+            "blocks": _edited_blocks(section, data),
+            "by": _person(state),
+            "at": _now(),
+        }
+        state["notice"] = f"✅ {title_text or section['title']} is updated."
+    _save(tenant_id, state, policy_edits=edits)
+
+
+def policy_details_card(state, error=None):
+    """Screen 38: the details the policy is written from."""
+    _with_defaults(state)
+    return _card(
+        [
+            _form_title("Your AI policy details"),
+            _text(
+                "📜 A few details for your AI governance policy. Everything is pre-filled; "
+                "change what is different for you.",
+                spacing="Small",
+            ),
+            _label("👤 Policy owner (role or name and role)"),
+            _field("owner", state["owner"]),
+            _label("🏛️ Who approves the policy and owns AI risk?"),
+            _choice("approver", APPROVERS, state["approver"]),
+            _label("📊 Where the AI risk report goes twice a year"),
+            _field("report_to", state["report_to"]),
+            _label("🪑 Chair of the AI Governance Committee"),
+            _field("chair", state["chair"]),
+            _label("📅 Effective date"),
+            _field("effective", state["effective"]),
+            _label("🏅 Align with ISO/IEC 42001 within"),
+            _choice("iso_months", [(m, f"{m} months") for m in ISO_MONTHS], state["iso_months"]),
+            _label("🏢 Subsidiaries or legal entities (one per line: name, country, what it does)"),
+            _field(
+                "entities",
+                state["entities"],
+                multiline=True,
+                placeholder="Acme Arabia, Saudi Arabia, manufacturing of switchgear",
+                max_length=2000,
+            ),
+            _label("🧰 AI tools you have approved (they go in the Approved AI Tools List)"),
+            _choice("tools", AI_TOOLS, state["tools"], multi=True, style="expanded"),
+            _label("➕ Other approved AI tools (comma separated)"),
+            _field("other_tools", state["other_tools"], max_length=500),
+            _error(error),
+        ],
+        [_go("Create my policy 📜", 34, state, primary=True, form="details")],
     )
 
 
@@ -2549,6 +3080,15 @@ SCREENS = {
     29: regulation_detail_card,
     30: deadlines_card,
     31: weekly_digest_card,
+    32: people_roles_card,
+    33: region_reports_card,
+    34: ai_policy_card,
+    35: evidence_saved_card,
+    36: policy_edit_card,
+    37: policy_section_card,
+    38: policy_details_card,
+    39: people_form_card,
+    40: people_saved_card,
 }
 # Screens whose "coming soon" buttons re-show the same card with a note.
 SOON_SCREENS = {10, 14, 15, 16, 17, 18, 20, 24}
@@ -2589,6 +3129,8 @@ CHOICE_INPUTS = {
     "sys_size": {value for value, _ in SYSTEM_SIZES},
     "ev_control": set(regulations.CONTROL),
     "ev_status": {value for value, *_ in EVIDENCE_STATUS},
+    "role": {value for value, _ in ROLE_CHOICES},
+    "section": set(policy.SECTION_IDS),
 }
 TEXT_INPUTS = {
     "email": 200,
@@ -2614,7 +3156,7 @@ def _merge_inputs(state, data):
     for key, value in data.items():
         if key in MULTI_INPUTS:
             state[key] = [v for v in str(value).split(",") if v in MULTI_INPUTS[key]]
-        elif key in PEOPLE_INPUTS:
+        elif key in PEOPLE_INPUTS or key == "people":
             members = _team_members(state)
             state[key] = [v for v in str(value).split(",") if v in members]
         elif key in CHOICE_INPUTS:
@@ -2625,7 +3167,7 @@ def _merge_inputs(state, data):
         elif key == "sys_owner":
             if value in _team_members(state):
                 state[key] = value
-        elif key in ("agree", "welcome", "sys_public"):
+        elif key in ("agree", "welcome", "sys_public", "notify"):
             state[key] = value == "true"
     if "regions" in data:
         # Laws follow the regions: drop laws for regions no longer picked.
@@ -2635,6 +3177,10 @@ def _merge_inputs(state, data):
 
 def _source_screen(data):
     """Which form a button press came from, told apart by the inputs it sent."""
+    if data.get("form") == "details":  # screen 38 also sends the policy fields
+        return 38
+    if "role" in data:
+        return 39
     if "ev_status" in data:
         return 21
     if "sys_name" in data:
@@ -2667,6 +3213,7 @@ def _validate(state, data):
             (not state.get("org"), "Enter your organisation name."),
             (not state.get("regions"), "Pick at least one region."),
         ],
+        38: [(not state.get("owner"), "Enter the policy owner.")],
         19: [
             (not state.get("sys_name"), "Enter the system name."),
             (not state.get("sys_regions"), "Pick at least one region."),
@@ -2691,6 +3238,9 @@ def _validate(state, data):
             (not state.get("owner"), "Enter the policy owner."),
         ],
     }
+    if source == 39:
+        message = _people_change_error(state)
+        return (message, source) if message else (None, None)
     for failed, message in checks.get(source, []):
         if failed:
             return message, source
@@ -2713,6 +3263,49 @@ def _now():
 
 def _person(state):
     return {"name": state.get("name", ""), "aad": state.get("aad", "")}
+
+
+# --- ← Back ----------------------------------------------------------------------------
+# Every card from screen 2 on has a Back button. The card state remembers the screens
+# visited ("trail"); Back returns to the last one. A card with no trail (a new post in
+# GAIC Dashboard) goes back to the previous setup screen, or to the control panel.
+
+TRAIL_LENGTH = 8
+SETUP_LAST = 14
+
+
+def _arrive(state, screen):
+    """Record that `screen` is shown next, remembering where the user came from."""
+    previous = state.get("at")
+    if previous and previous != screen:
+        state["trail"] = [*state.get("trail", []), previous][-TRAIL_LENGTH:]
+    state["at"] = screen
+    return screen
+
+
+def _back_screen(state):
+    trail = list(state.get("trail", []))
+    screen = trail.pop() if trail else None
+    if screen not in SCREENS:
+        at = state.get("at") or SETUP_LAST
+        screen = at - 1 if 1 < at <= SETUP_LAST else SETUP_LAST
+    state["trail"] = trail
+    state["at"] = screen
+    return screen
+
+
+def _with_back(card, state):
+    """Put ← Back first on every card after screen 1."""
+    if (state.get("at") or 1) > 1:
+        card["actions"] = [_go("← Back", "back", state, keep_inputs=False), *card["actions"]]
+    return card
+
+
+def show(screen, state):
+    """A card to post on its own (welcome posts, digest): it has no trail yet."""
+    state.pop("trail", None)
+    state["at"] = screen
+    return _with_back(SCREENS[screen](state), state)
 
 
 def handle_action(activity):
@@ -2741,9 +3334,12 @@ def handle_action(activity):
     target = data.get("to", 1)
     if action.get("verb") != VERB:
         card = first_card()
+    elif target == "back":  # no saving: just show the previous screen again
+        card = SCREENS[_back_screen(state)](state)
     elif target == "defaults":  # "Use defaults" on screen 5: skip the setup forms
         _with_defaults(state)
         _save_policy(tenant_id, state, defaults=True)
+        _arrive(state, 8)
         card = policy_written_card(state)
     elif target == "trial":
         # One trial per organisation: pressing Start again keeps the first one.
@@ -2758,24 +3354,44 @@ def handle_action(activity):
                 state,
                 pro_trial={**_person(state), "started_at": _now(), "ends_on": state["trial_ends"]},
             )
+        _arrive(state, 10)
         card = trial_started_card(state)
-    elif target == "na":  # "Not applicable" on a task: record it and show the list again
+    elif target == "na":  # "Not applicable" on a task (screens 23, 27): record it
         state["ev_status"] = "na"
         state["ev_link"] = state["ev_note"] = ""
         if state.get("ev_control") in regulations.CONTROL:
             _save_evidence(tenant_id, state)
-        card = SCREENS[23 if data.get("screen") != 27 else 27](state)
+        card = SCREENS[_arrive(state, 35)](state)
+    elif target == "approve":  # "Mark the policy as approved" on screen 34
+        _with_defaults(state)
+        _save(
+            tenant_id,
+            state,
+            policy_approved={
+                **_person(state),
+                "at": _now(),
+                "approver": policy.APPROVER_NAMES.get(state["approver"], "Board of Directors"),
+            },
+        )
+        card = SCREENS[_arrive(state, 34)](state)
+    elif target == "policy_save":  # "Save and update" on screen 37
+        _save_policy_section(tenant_id, state, data)
+        card = SCREENS[_arrive(state, 34)](state)
+    elif target == "reset":  # "Start the tasks again": undo the not-applicable marks
+        _clear_not_applicable(tenant_id)
+        card = SCREENS[_arrive(state, 23)](state)
     elif target == "soon":  # a button for a feature that isn't built yet
         state["notice"] = COMING_SOON_NOTE.format(feature=str(data.get("feature", "This"))[:60])
         screen = data.get("screen")
-        card = SCREENS[screen if screen in SOON_SCREENS else 14](state)
+        card = SCREENS[_arrive(state, screen if screen in SOON_SCREENS else 14)](state)
     else:
         target = int(target) if str(target).isdigit() else 1
         target = target if target in SCREENS else 1
         error, source = _validate(state, data)
         if error:
-            card = SCREENS[source](state, error)
+            card = SCREENS[_arrive(state, source)](state, error)
         else:
+            _arrive(state, target)
             if target == 5:
                 _save(
                     tenant_id,
@@ -2794,6 +3410,22 @@ def handle_action(activity):
                 _start_evidence(state)
             if target == 22 and source == 21:
                 _save_evidence(tenant_id, state)
+            if target == 34 and source == 38:
+                _save(tenant_id, state, setup={k: state.get(k) for k in SETUP_FIELDS})
+            if target == 36 and source != 36:
+                state.pop("section", None)
+            if target == 39 and source != 39:  # "Add or change people": a fresh form
+                state.update(people=[], role="compliance", notify=True)
+            if target == 40 and source == 39:
+                _save_people(tenant_id, state, activity.get("serviceUrl", ""))
+            if target == 25:  # region reports (screen 33) open the report for one region
+                region = data.get("region")
+                if region in REGION_NAMES and regulations.laws_for([region]):
+                    state["report_region"] = region
+                else:
+                    state.pop("report_region", None)
+            if target == 31:
+                state.pop("report_region", None)
             if target == 14:  # only "Finish setup" (screen 13) leads here
                 state.pop("review", None)
                 _save_team_setup(tenant_id, state)
@@ -2801,7 +3433,16 @@ def handle_action(activity):
                     _post_welcome_cards, activity.get("serviceUrl", ""), tenant_id, _portable(state)
                 )
             card = SCREENS[target](state)
+    card = _with_back(card, state)
     return {"statusCode": 200, "type": "application/vnd.microsoft.card.adaptive", "value": card}
+
+
+def _clear_not_applicable(tenant_id):
+    workspace = TeamsWorkspace.objects.filter(tenant_id=tenant_id).first()
+    if workspace and workspace.onboarding.get("evidence"):
+        kept = [r for r in workspace.onboarding["evidence"] if r.get("status") != "na"]
+        workspace.onboarding = {**workspace.onboarding, "evidence": kept}
+        workspace.save(update_fields=["onboarding", "updated_at"])
 
 
 def _save_team_setup(tenant_id, state):
