@@ -6,4 +6,5 @@ urlpatterns = [
     path("bot/messages/", views.bot_messages, name="teams-bot-messages"),
     path("app/", views.teams_app, name="teams-app"),
     path("docs/<str:token>/", documents.document, name="teams-document"),
+    path("art/<slug:name>.png", views.card_art, name="teams-card-art"),
 ]

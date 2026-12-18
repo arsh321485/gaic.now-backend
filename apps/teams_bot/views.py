@@ -1,8 +1,9 @@
 import json
 import logging
+from pathlib import Path
 
 from django.conf import settings
-from django.http import HttpResponse, JsonResponse
+from django.http import Http404, HttpResponse, JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 
@@ -87,3 +88,17 @@ def teams_app(request):
             "install_url": f"https://teams.microsoft.com/l/app/{settings.TEAMS_APP_ID}",
         }
     )
+
+
+CARD_ART = Path(__file__).resolve().parent / "card_art"
+
+
+@require_GET
+def card_art(request, name):
+    """Pictures on the Adaptive Cards (Teams loads them from here)."""
+    path = CARD_ART / f"{name}.png"
+    if not path.is_file():
+        raise Http404
+    response = HttpResponse(path.read_bytes(), content_type="image/png")
+    response["Cache-Control"] = "public, max-age=86400"
+    return response

@@ -1,4 +1,5 @@
 import json
+import re
 from unittest.mock import patch
 
 import pytest
@@ -67,11 +68,11 @@ def buttons(card):
 
 
 def screen_two(db):
-    return press(onboarding.first_card(), "Looks good")
+    return press(onboarding.first_card(), "Looks good, continue →")
 
 
 def screen_three():
-    two = press(onboarding.first_card(), "Looks good")
+    two = press(onboarding.first_card(), "Looks good, continue →")
     return press(
         two,
         "Continue to Microsoft Teams",
@@ -97,7 +98,24 @@ def test_screen_one_explains_permissions_with_dashboard_only():
     assert title(card) == "What gaic.now will be able to do"
     assert "Create the GAIC Dashboard channel" in texts(card)
     assert "GAIC Alerts" not in texts(card)
-    assert buttons(card) == ["Looks good"]
+    assert buttons(card) == ["Looks good, continue →"]
+
+
+def test_screen_one_follows_the_welcome_card_design(client):
+    card = onboarding.first_card()
+    hero = card["body"][0]
+    assert hero["backgroundImage"]["url"].endswith("/api/v1/teams/art/hero.png")
+    assert "Privacy first · ISO/IEC 42001 aligned" in texts(card)
+    assert texts(card).count("✓ Yes") == 3 and "✕ Never" in texts(card)
+    pictures = re.findall(r"/api/v1/teams/art/([\w-]+)\.png", texts(card))
+    assert pictures == ["hero", "logo", "step-1", *(f"icon-{n}" for n in ICONS)]
+    for name in pictures:
+        res = client.get(f"/api/v1/teams/art/{name}.png")
+        assert res.status_code == 200 and res["Content-Type"] == "image/png"
+    assert client.get("/api/v1/teams/art/missing.png").status_code == 404
+
+
+ICONS = ["channel", "post", "people", "private", "admin"]
 
 
 def test_full_flow_one_to_five_and_saves_answers(db):
@@ -141,6 +159,27 @@ def test_screen_two_needs_a_region_and_the_terms(db):
 
     again = press(two, "Continue to Microsoft Teams", regions="eu", plan="free", agree="false")
     assert "Please accept the terms to continue." in texts(again)
+
+    picker = next(b for b in two["body"] if b.get("id") == "regions")
+    assert picker["isRequired"] is True and picker["errorMessage"] == "Pick at least one region."
+
+
+def test_screen_two_without_regions_stays_on_screen_two(db):
+    # Teams leaves an empty multi-select out of the data it sends.
+    again = press(screen_two(db), "Continue to Microsoft Teams", plan="free", agree="true")
+    assert title(again) == "Where do you build, sell or use AI?"
+    assert "Pick at least one region." in texts(again)
+
+
+def test_screen_three_without_regions_goes_back_to_the_region_picker(db):
+    three = screen_three()
+    action = next(a for a in three["actions"] if a["title"] == "Add to Microsoft Teams →")
+    state = json.loads(action["data"]["s"])
+    del state["regions"]
+    action["data"]["s"] = json.dumps(state)
+    again = press(three, "Add to Microsoft Teams →", org="Northwind Group", agree="true")
+    assert title(again) == "Where do you build, sell or use AI?"
+    assert "Pick at least one region." in texts(again)
 
 
 def test_screen_three_needs_organisation_name(db):

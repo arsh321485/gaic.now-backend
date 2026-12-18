@@ -148,6 +148,8 @@ def _regions_input(state):
         "style": "compact",
         "placeholder": "Pick one or more regions",
         "value": ",".join(state.get("regions", [])),
+        "isRequired": True,
+        "errorMessage": "Pick at least one region.",
         "choices": [
             {"title": f"{short} · {name}", "value": code} for code, short, _, name in REGIONS
         ],
@@ -202,36 +204,155 @@ def _admin_note():
 # --- the five screens -------------------------------------------------------------------
 
 
+def _art(name):
+    """A picture from card_art/ (drawn from files/welcome-card.html), served by views.card_art."""
+    return f"{settings.BACKEND_URL}/api/v1/teams/art/{name}.png"
+
+
+def _image(name, width, alt="", **extra):
+    return {"type": "Image", "url": _art(name), "width": width, "altText": alt, **extra}
+
+
+def _hero(step, title, subtitle, note=None):
+    """The dark gaic.now banner: logo, step bar, heading."""
+    return {
+        "type": "Container",
+        "bleed": True,
+        "backgroundImage": {"url": _art("hero"), "fillMode": "Cover"},
+        "items": [
+            {
+                "type": "ColumnSet",
+                "columns": [
+                    {
+                        "type": "Column",
+                        "width": "stretch",
+                        "verticalContentAlignment": "Center",
+                        "items": [_image("logo", "150px", "gaic.now")],
+                    },
+                    {
+                        "type": "Column",
+                        "width": "auto",
+                        "items": [_image(f"step-{step}", "180px", f"Step {step} of 5")],
+                    },
+                ],
+            },
+            _text(title, size="Large", weight="Bolder", color="Light", spacing="Large"),
+            _text(subtitle, color="Light", isSubtle=True, spacing="Small"),
+            _text(note, size="Small", color="Light", spacing="Medium") if note else None,
+        ],
+    }
+
+
+def _permission(icon, title, detail, allowed=True):
+    """One line of screen 1: icon, what it means, and a Yes / Never tag."""
+    color = "Default" if allowed else "Attention"
+    return {
+        "type": "Container",
+        "style": "emphasis" if allowed else "attention",
+        "roundedCorners": True,
+        "spacing": "Small",
+        "items": [
+            {
+                "type": "ColumnSet",
+                "columns": [
+                    {
+                        "type": "Column",
+                        "width": "auto",
+                        "verticalContentAlignment": "Center",
+                        "items": [_image(icon, "40px")],
+                    },
+                    {
+                        "type": "Column",
+                        "width": "stretch",
+                        "verticalContentAlignment": "Center",
+                        "items": [
+                            _text(title, weight="Bolder", color=color),
+                            _text(detail, isSubtle=True, spacing="None", size="Small"),
+                        ],
+                    },
+                    {
+                        "type": "Column",
+                        "width": "auto",
+                        "verticalContentAlignment": "Center",
+                        "items": [
+                            _text(
+                                "✓ Yes" if allowed else "✕ Never",
+                                size="Small",
+                                weight="Bolder",
+                                color="Good" if allowed else "Attention",
+                            )
+                        ],
+                    },
+                ],
+            }
+        ],
+    }
+
+
 def permissions_card(state, error=None):
-    """Screen 1: what gaic.now will be able to do."""
+    """Screen 1: what gaic.now will be able to do (files/welcome-card.html)."""
     return _card(
         [
-            _step(1),
-            _title("What gaic.now will be able to do"),
-            _subtitle("In plain words, before Microsoft Teams asks you to approve."),
-            _row(
-                "🗂️", "Create the GAIC Dashboard channel", "Your AI compliance status in one place"
+            _hero(
+                1,
+                "What gaic.now will be able to do",
+                "In plain words, before Microsoft Teams asks you to approve.",
+                "🛡️ Privacy first · ISO/IEC 42001 aligned",
             ),
-            _row(
-                "📨",
+            _permission(
+                "icon-channel",
+                "Create the GAIC Dashboard channel",
+                "Your AI compliance status in one place",
+            ),
+            _permission(
+                "icon-post",
                 "Post cards and reminders",
                 "In GAIC Dashboard and in direct messages to people you invite",
             ),
-            _row(
-                "👥",
+            _permission(
+                "icon-people",
                 "See who is in your workspace",
                 "So you can pick your compliance team and AI system owners",
             ),
-            _row(
-                "🚫",
+            _permission(
+                "icon-private",
                 "Never reads your other messages",
                 "Only what is sent to gaic.now or pressed on its cards",
-                color="Attention",
+                allowed=False,
             ),
             _error(error),
-            _admin_note(),
+            {
+                "type": "ColumnSet",
+                "separator": True,
+                "spacing": "Large",
+                "columns": [
+                    {
+                        "type": "Column",
+                        "width": "auto",
+                        "verticalContentAlignment": "Center",
+                        "items": [_image("icon-admin", "30px")],
+                    },
+                    {
+                        "type": "Column",
+                        "width": "stretch",
+                        "items": [
+                            _text(
+                                "Your organisation only lets admins add apps?",
+                                size="Small",
+                                isSubtle=True,
+                            ),
+                            _text(
+                                f"[Get a ready-made request for them →]({settings.FRONTEND_URL})",
+                                size="Small",
+                                weight="Bolder",
+                                spacing="None",
+                            ),
+                        ],
+                    },
+                ],
+            },
         ],
-        [_go("Looks good", 2, state, primary=True)],
+        [_go("Looks good, continue →", 2, state, primary=True)],
     )
 
 
@@ -3264,13 +3385,17 @@ def _source_screen(data):
 def _validate(state, data):
     """(error message, screen to show it on) if the form being left is incomplete."""
     source = _source_screen(data)
+    if source is None and state.get("at") in (2, 3):
+        # Teams leaves out inputs that are empty, so a blank form sends no fields at all.
+        source = state["at"]
+    if source == 3 and not state.get("regions"):
+        return "Pick at least one region.", 2  # screen 3 has no region picker
     checks = {
         2: [
             (not state.get("regions"), "Pick at least one region."),
             (not state.get("agree"), "Please accept the terms to continue."),
         ],
         3: [
-            (not state.get("regions"), "Pick at least one region."),
             (not state.get("org"), "Enter your organisation name."),
             (not state.get("agree"), "Please accept the terms to continue."),
         ],

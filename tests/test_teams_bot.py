@@ -126,7 +126,7 @@ def test_install_creates_dashboard_and_posts_onboarding_card(trusted, connector,
     assert (service_url, tenant_id, channel_id) == (SERVICE, TENANT, DASHBOARD_ID)
     card = activity["attachments"][0]
     assert card["contentType"] == "application/vnd.microsoft.card.adaptive"
-    assert card["content"]["body"][1]["text"] == "What gaic.now will be able to do"
+    assert "What gaic.now will be able to do" in json.dumps(card["content"]["body"])
 
 
 def test_installation_update_event_is_handled_too(trusted, connector, db):
