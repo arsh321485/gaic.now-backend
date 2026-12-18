@@ -378,7 +378,7 @@ def test_summary_shows_everything_chosen(team):
 
 def test_edit_from_summary_returns_to_summary(team):
     people = press(full_setup(), "✏️ People")
-    assert buttons(people) == ["Save ✅"]
+    assert buttons(people)[0] == "Save ✅"
     back = press(
         people, "Save ✅", compliance="aad-1", owners="", viewers="", default_role="viewer"
     )
@@ -397,7 +397,8 @@ def test_finish_saves_team_setup_and_shows_control_panel(team):
     assert title(fourteen) == "Your AI compliance hub"
     body = texts(fourteen)
     assert "Control panel" in body and "Northwind Group" in body
-    assert "Starter checklist · 0 of 3" in body and "Label AI-generated content" in body
+    assert "Starter checklist · 0 of 7" in body and "Label AI-generated content" in body
+    assert "☐ Approve your AI policy" in body
     assert "You are Admin" in body
     people_tile = '"text": "3"'  # Priya (admin), Sam, Alex
     assert people_tile in body
@@ -413,9 +414,8 @@ def test_finish_saves_team_setup_and_shows_control_panel(team):
 
 def test_control_panel_buttons(team):
     fourteen = press(full_setup(), "🚀 Finish setup")
-    soon = press(fourteen, "⚙️ Settings")
-    assert "Settings is coming in a later gaic.now update." in texts(soon)
-    assert title(soon) == "Your AI compliance hub"
+    settings_card = press(fourteen, "⚙️ Settings")
+    assert title(settings_card) == "⚙️ Settings"
     assert "Compliance by region" in texts(press(fourteen, "🌍 Region reports"))
     assert "Compliance level" in texts(press(fourteen, "📊 Compliance report"))
     assert "certification readiness" in texts(press(fourteen, "🏅 ISO 42001 readiness"))
@@ -549,7 +549,7 @@ def test_region_briefing_says_which_regions_are_not_in_the_library_yet():
 
 def test_start_checklist_opens_the_starter_checklist(db):
     after = press(onboarding.region_briefing_card(library_state()), "✅ Start checklist")
-    assert title(after) == "✅ Starter checklist · 0 of 3 done"
+    assert title(after) == "✅ Starter checklist · 0 of 7 done"
 
 
 def test_library_lists_laws_and_opens_the_detail(db):
@@ -868,45 +868,49 @@ def test_starter_checklist_records_organisation_wide_evidence(team):
     fourteen = press(full_setup(), "🚀 Finish setup")
     checklist = press(fourteen, "✅ Starter checklist")
     body = texts(checklist)
-    assert title(checklist) == "✅ Starter checklist · 0 of 3 done"
-    assert "For CN China. Each item is an organisation-wide control" in body
-    assert "**1** ❌ Check algorithm filing requirements" in body
+    assert title(checklist) == "✅ Starter checklist · 0 of 7 done"
+    assert "For your organisation and CN China. Each item is an organisation-wide" in body
+    assert "**1** ❌ Approve your AI policy" in body
+    assert "📜 AI policy & acceptable-use standard · All regions" in body
+    assert "**5** ❌ Check algorithm filing requirements" in body
     assert "🗳️ Regulatory registration / filing · CN" in body
-    assert "🔐 Cybersecurity & robustness · CN" in body
 
-    form = press(checklist, "2 · 🧾 Record evidence")
+    form = press(checklist, "6 · 🧾 Record evidence")
     assert "For **your organisation**" in texts(form)
     saved = press(
         form, "Save ✅", ev_control="TRN-02", ev_status="implemented", ev_note="Labels live"
     )
     assert "marked **implemented** for your organisation." in texts(saved)
+    assert "stays in My tasks" not in texts(saved)
     assert buttons(saved) == ["📋 Next task", "✅ Starter checklist"]
     assert evidence()[0]["system"] == ""
 
     checklist = press(saved, "✅ Starter checklist")
-    assert title(checklist) == "✅ Starter checklist · 1 of 3 done"
-    # Done items lose their number; the open ones are numbered 1, 2.
+    assert title(checklist) == "✅ Starter checklist · 1 of 7 done"
+    # Done items lose their number; the open ones are numbered 1 to 6.
     assert '"✅ Label AI-generated content"' in texts(checklist)
-    assert "**1** ❌ Check algorithm filing requirements" in texts(checklist)
-    assert "**2** ❌ Run security assessments" in texts(checklist)
+    assert "**6** ❌ Run security assessments" in texts(checklist)
 
-    marked = press(checklist, "1 · ➖ Not applicable")
-    assert buttons(marked) == ["📋 Next task", "✅ Starter checklist"]
-    checklist = press(marked, "✅ Starter checklist")
-    assert title(checklist) == "✅ Starter checklist · 2 of 3 done"
+    for _ in range(5):
+        marked = press(checklist, "1 · ➖ Not applicable")
+        assert buttons(marked) == ["📋 Next task", "✅ Starter checklist"]
+        checklist = press(marked, "✅ Starter checklist")
+    assert title(checklist) == "✅ Starter checklist · 6 of 7 done"
     # The last item left has plain buttons.
     assert '"❌ Run security assessments for public generative AI"' in texts(checklist)
     assert body_buttons(checklist) == ["🧾 Record evidence", "➖ Not applicable"]
 
     panel = press(full_setup(), "🚀 Finish setup")
-    assert "Starter checklist · 2 of 3" in texts(panel)
+    assert "Starter checklist · 6 of 7" in texts(panel)
     assert "☑ Label AI-generated content" in texts(panel)
 
 
-def test_starter_checklist_for_regions_without_one(db):
-    card = onboarding.starter_checklist_card(library_state(["in"]))
-    assert title(card) == "✅ Starter checklist · 0 of 0 done"
-    assert "No starter checklist for your regions yet." in texts(card)
+def test_every_organisation_has_a_starter_checklist(db):
+    card = onboarding.starter_checklist_card(library_state(["global"]))
+    assert title(card) == "✅ Starter checklist · 0 of 4 done"
+    assert "For your organisation. Each item" in texts(card)
+    assert "**1** ❌ Approve your AI policy" in texts(card)
+    assert "**4** ❌ Train staff on safe and lawful AI use" in texts(card)
 
 
 # --- compliance report, ISO 42001 readiness, weekly digest (screens 25, 26, 31) ---------
@@ -1370,3 +1374,97 @@ def test_document_links_are_signed_and_expire(team, settings):
     assert open_link(documents.url_for(TENANT, "secrets")).status_code == 404
     with patch("apps.teams_bot.documents.LINK_DAYS", -1):
         assert open_link(url).status_code == 410
+
+
+# --- QA feedback (files/gaic.xlsx) ------------------------------------------------------
+
+
+def test_back_leads_out_of_the_tasks_evidence_loop(team):
+    gaps = press(assess(register()), "🎯 Gaps")
+    tasks = press(gaps, "📋 Work through them")
+    for _ in range(2):  # tasks → evidence → saved → tasks, twice
+        form = press(tasks, "1 · 🧾 Record evidence")
+        saved = press(form, "Save ✅", ev_status="planned", ev_link="", ev_note="")
+        tasks = press(saved, "📋 Next task")
+    assert title(press(tasks, "← Back")) == "🎯 Next best actions"
+
+
+def test_recorded_evidence_closes_an_organisation_task_without_a_system(team):
+    """The tester's case: a Global organisation, no AI system, task 2 recorded."""
+    tasks = press(press(full_setup(), "🚀 Finish setup"), "📋 My tasks")
+    name_of_task_2 = [
+        b["text"]
+        for b in tasks["body"]
+        if b.get("type") == "TextBlock" and b["text"].startswith("**2**")
+    ][0]
+    form = press(tasks, "2 · 🧾 Record evidence")
+    control = next(b for b in form["body"] if b.get("id") == "ev_control")["value"]
+    saved = press(
+        form,
+        "Save ✅",
+        ev_control=control,
+        ev_status="implemented",
+        ev_link="https://wiki.example.com/proof",
+    )
+    after = press(saved, "📋 Next task")
+    task_name = name_of_task_2.split("**")[3]
+    assert task_name not in texts(after)
+    assert [(r["control"], r["status"], r["system"]) for r in evidence()] == [
+        (control, "implemented", "")
+    ]
+
+
+def test_partly_done_evidence_says_the_task_stays_and_shows_in_my_tasks(team):
+    tasks = press(press(full_setup(), "🚀 Finish setup"), "📋 My tasks")
+    form = press(tasks, "1 · 🧾 Record evidence")
+    saved = press(form, "Save ✅", ev_status="partial", ev_link="", ev_note="Drafting")
+    assert "This task stays in My tasks until it is implemented" in texts(saved)
+    tasks = press(saved, "📋 Next task")
+    first = [
+        b["text"]
+        for b in tasks["body"]
+        if b.get("type") == "TextBlock" and b["text"].startswith("**1**")
+    ][0]
+    assert first.endswith("· 🟨 Partly in place")
+
+
+def test_organisation_name_is_marked_required(db):
+    three = screen_three()
+    org = next(b for b in three["body"] if b.get("id") == "org")
+    assert org["isRequired"] is True and org["errorMessage"] == "Enter your organisation name."
+    assert "Organisation name (required)" in texts(three)
+
+
+def test_people_forms_explain_how_to_add_team_members(team):
+    TeamsWorkspace.objects.filter(tenant_id=TENANT).update(dashboard_channel_id="19:dash@thread")
+    eleven = press(trial_started(), "⚙️ Set up your team and channels")
+    assert "Only members of the GAIC.now team are listed." in texts(eleven)
+    assert buttons(eleven) == ["Next ➡️", "➕ Add people to the team", "🔄 Refresh list"]
+    add = next(a for a in eleven["actions"] if a["title"] == "➕ Add people to the team")
+    assert add["type"] == "Action.OpenUrl" and add["url"].startswith("https://teams.microsoft.com/")
+    assert "setup · 3 of 4" in texts(press(eleven, "🔄 Refresh list"))
+
+    form = press(
+        press(press(full_setup(), "🚀 Finish setup"), "👥 People and roles"),
+        "➕ Add or change people",
+    )
+    assert "Only members of the GAIC.now team are listed." in texts(form)
+    assert buttons(form) == ["Save ✅", "➕ Add people to the team", "🔄 Refresh list"]
+
+
+def test_trial_card_says_what_team_setup_involves(team):
+    assert "3 short steps: people, alerts and a summary" in texts(trial_started())
+
+
+def test_settings_open_the_setup_screens(team):
+    settings_card = press(press(full_setup(), "🚀 Finish setup"), "⚙️ Settings")
+    assert buttons(settings_card) == [
+        "🏢 Organisation",
+        "📜 AI policy details",
+        "🔔 Alerts and digest",
+        "👥 People and roles",
+    ]
+    organisation = press(settings_card, "🏢 Organisation")
+    assert "setup · 1 of 2" in texts(organisation) and buttons(organisation) == ["Save ✅"]
+    assert title(press(settings_card, "👥 People and roles")) == "👥 People and roles"
+    assert "Your AI policy details" in texts(press(settings_card, "📜 AI policy details"))

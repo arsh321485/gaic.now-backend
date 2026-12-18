@@ -280,13 +280,15 @@ def signup_card(state, error=None):
             # The chat app is Microsoft Teams here, and the regions come from screen 2.
             _label("Pick a plan", 1),
             _plan_input(state, detailed=True),
-            _label("Organisation name", 2),
+            _label("Organisation name (required)", 2),
             {
                 "type": "Input.Text",
                 "id": "org",
                 "maxLength": 60,
                 "placeholder": "Your organisation",
                 "value": state.get("org", ""),
+                "isRequired": True,
+                "errorMessage": "Enter your organisation name.",
             },
             _agree_input(
                 "I agree to the terms and privacy notice. gaic.now stores only your choices, "
@@ -547,8 +549,14 @@ def organisation_card(state, error=None):
                 "change what is wrong.",
                 spacing="Small",
             ),
-            _label("🏢 Organisation name"),
-            _field("org", state.get("org", ""), placeholder="Your organisation", max_length=60),
+            _label("🏢 Organisation name (required)"),
+            {
+                **_field(
+                    "org", state.get("org", ""), placeholder="Your organisation", max_length=60
+                ),
+                "isRequired": True,
+                "errorMessage": "Enter your organisation name.",
+            },
             _label("🏭 Sector"),
             _choice("sector", SECTORS, state["sector"]),
             _label("👥 Size"),
@@ -857,6 +865,11 @@ def trial_started_card(state, error=None):
                 f"⭐ **Your 14-day Pro trial has started** (until {_trial_until(state)}). "
                 "Everything is unlocked for your whole team."
             ),
+            _text(
+                "Next, set up your team in 3 short steps: people, alerts and a summary.",
+                isSubtle=True,
+                spacing="Small",
+            ),
         ],
         [
             _go("⚙️ Set up your team and channels", 11, state, primary=True, keep_inputs=False),
@@ -866,6 +879,28 @@ def trial_started_card(state, error=None):
         error,
         state,
     )
+
+
+def _members_note():
+    return _text(
+        "Only members of the GAIC.now team are listed. To add someone, open the team, add them "
+        "as a member, then press 🔄 Refresh list.",
+        size="Small",
+        isSubtle=True,
+        spacing="Small",
+    )
+
+
+def _member_buttons(state, screen):
+    """Open the GAIC.now team (to add members) and list the members again."""
+    workspace = TeamsWorkspace.objects.filter(tenant_id=state.get("tenant", "")).first()
+    buttons = [_go("🔄 Refresh list", screen, state, keep_inputs=False)]
+    link = workspace.teams_link() if workspace else ""
+    if link:
+        buttons.insert(
+            0, {"type": "Action.OpenUrl", "title": "➕ Add people to the team", "url": link}
+        )
+    return buttons
 
 
 def people_card(state, error=None):
@@ -884,6 +919,7 @@ def people_card(state, error=None):
             spacing="Small",
         ),
     ]
+    body.append(_members_note())
     for key, label, _ in PEOPLE_GROUPS:
         body += [
             _label(label),
@@ -894,7 +930,7 @@ def people_card(state, error=None):
         _choice("default_role", ROLES, state["default_role"]),
         _error(error),
     ]
-    return _card(body, [_forward("Next ➡️", 12, state)])
+    return _card(body, [_forward("Next ➡️", 12, state), *_member_buttons(state, 11)])
 
 
 def alerts_card(state, error=None):
@@ -1003,12 +1039,7 @@ def control_panel_card(state, error=None):
     regions = [r for r in state["regions"] if r in REGION_NAMES]
     laws = len(state.get("laws", regions))
     evidence = _evidence(state)
-    checklist = [
-        (step, _is_done(evidence, code)) for r in regions for step, code in CHECKLISTS.get(r, [])
-    ] or [
-        (f"Map your AI systems to the {REGION_NAMES[r].split(' ', 1)[1]} AI rules", False)
-        for r in regions
-    ]
+    checklist = [(step, _is_done(evidence, code)) for step, code, _ in _starter_items(state)]
 
     def tile(number, label, sub=""):
         return {
@@ -1129,7 +1160,7 @@ def control_panel_card(state, error=None):
             _go("👥 People and roles", 32, state, keep_inputs=False),
             _go("🗺️ Region briefing", 18, state, keep_inputs=False),
             _go("📊 Compliance report", 25, state, keep_inputs=False),
-            _soon("⚙️ Settings", 14, state),
+            _go("⚙️ Settings", 41, state, keep_inputs=False),
         ],
     )
 
@@ -1988,6 +2019,14 @@ def evidence_saved_card(state, error=None):
                 f"{mark} {icon} **{name}** marked **{status}** for {_evidence_subject(state)}.",
                 size="Medium",
             ),
+            _text(
+                "Saved. This task stays in My tasks until it is implemented or marked not "
+                "applicable.",
+                isSubtle=True,
+                spacing="Small",
+            )
+            if state.get("ev_status") not in DONE_STATUS
+            else None,
             _notice(state),
             _error(error),
         ],
@@ -2026,14 +2065,18 @@ def my_tasks_card(state, error=None):
     """Screen 23: my next tasks, ranked by how many obligations each one closes."""
     _with_latest_system(state)
     tasks = _next_actions(state)[:MY_TASKS_SHOWN]
+    evidence = _evidence(state)
+    recorded = {value: title for value, title, _ in EVIDENCE_STATUS}
     body = [
         _header(state),
         _title(f"📋 Your next {len(tasks)} task(s)"),
     ]
     for number, task in enumerate(tasks, 1):
+        status = evidence.get((task["code"], _evidence_for(state, task["scope"])), {}).get("status")
+        so_far = f" · {recorded[status]}" if status in recorded else ""
         body += [
             _text(
-                f"**{number}** {task['icon']} **{task['name']}** · {task['applies']}",
+                f"**{number}** {task['icon']} **{task['name']}** · {task['applies']}{so_far}",
                 spacing="Large",
                 separator=True,
             ),
@@ -2063,12 +2106,11 @@ def my_tasks_card(state, error=None):
 
 
 def _starter_items(state):
-    """(step, control code, region) for the organisation's regions."""
-    return [
-        (step, code, region)
-        for region in _org_regions(state)
-        for step, code in CHECKLISTS.get(region, [])
-    ]
+    """(step, control code, region or None) for every organisation, then its regions."""
+    items = [(step, code, None) for step, code in regulations.FIRST_STEPS_EVERYWHERE]
+    for region in _org_regions(state):
+        items += [(step, code, region) for step, code in CHECKLISTS.get(region, [])]
+    return items
 
 
 def starter_checklist_card(state, error=None):
@@ -2076,22 +2118,18 @@ def starter_checklist_card(state, error=None):
     items = _starter_items(state)
     evidence = _evidence(state)
     done = sum(_is_done(evidence, code) for _, code, _ in items)
-    regions = sorted({region for *_, region in items}, key=_org_regions(state).index)
+    regions = [r for r in _org_regions(state) if any(region == r for *_, region in items)]
+    where = "".join(f" and {' '.join(_region_label(r))}" for r in regions)
     body = [
         _header(state),
         _title(f"✅ Starter checklist · {done} of {len(items)} done"),
+        _text(
+            f"For your organisation{where}. Each item is an organisation-wide control, so "
+            "finishing it counts towards every law at once.",
+            isSubtle=True,
+            spacing="Small",
+        ),
     ]
-    if items:
-        body.append(
-            _text(
-                f"For {', '.join(' '.join(_region_label(r)) for r in regions)}. Each item is an "
-                "organisation-wide control, so finishing it counts towards every law at once.",
-                isSubtle=True,
-                spacing="Small",
-            )
-        )
-    else:
-        body.append(_text("No starter checklist for your regions yet.", spacing="Medium"))
     # Only the items still open are numbered; the last one left has plain buttons.
     left = len(items) - done
     number = 0
@@ -2104,7 +2142,7 @@ def starter_checklist_card(state, error=None):
         body += [
             _text(f"{label} {step}", spacing="Large", separator=True),
             _text(
-                f"{icon} {name} · {_region_label(region)[0]}",
+                f"{icon} {name} · {_region_label(region)[0] if region else 'All regions'}",
                 size="Small",
                 isSubtle=True,
                 spacing="None",
@@ -2636,6 +2674,31 @@ def _people_buttons(state):
     ]
 
 
+def settings_card(state, error=None):
+    """Screen 41: change what setup saved."""
+    body = [
+        _header(state),
+        _title("⚙️ Settings"),
+        _text("Change what you set up for gaic.now.", isSubtle=True, spacing="Small"),
+        _row("🏢", "Organisation", "Name, sector, size, headquarters and regions"),
+        _row("📜", "AI policy details", "Owner, approver, ISO/IEC 42001 target, approved tools"),
+        _row("🔔", "Alerts and digest", "Deadline reminders, weekly digest day, privacy"),
+        _row("👥", "People and roles", "Who is admin, compliance, contributor or viewer"),
+    ]
+    review = {**state, "review": True}
+    return _plain_card(
+        body,
+        [
+            _go("🏢 Organisation", 6, review, keep_inputs=False),
+            _go("📜 AI policy details", 38, state, keep_inputs=False),
+            _go("🔔 Alerts and digest", 12, review, keep_inputs=False),
+            _go("👥 People and roles", 32, state, keep_inputs=False),
+        ],
+        error,
+        state,
+    )
+
+
 def people_roles_card(state, error=None):
     """Screen 32: who has which role."""
     body = [_header(state), _title("👥 People and roles"), *_roles_body(state, _team_setup(state))]
@@ -2653,6 +2716,7 @@ def people_form_card(state, error=None):
                 "right channels.",
                 spacing="Small",
             ),
+            _members_note(),
             _label("👥 People"),
             _choice(
                 "people",
@@ -2674,7 +2738,7 @@ def people_form_card(state, error=None):
             },
             _error(error),
         ],
-        [_go("Save ✅", 40, state, primary=True)],
+        [_go("Save ✅", 40, state, primary=True), *_member_buttons(state, 39)],
     )
 
 
@@ -3089,6 +3153,7 @@ SCREENS = {
     38: policy_details_card,
     39: people_form_card,
     40: people_saved_card,
+    41: settings_card,
 }
 # Screens whose "coming soon" buttons re-show the same card with a note.
 SOON_SCREENS = {10, 14, 15, 16, 17, 18, 20, 24}
@@ -3277,8 +3342,13 @@ SETUP_LAST = 14
 def _arrive(state, screen):
     """Record that `screen` is shown next, remembering where the user came from."""
     previous = state.get("at")
-    if previous and previous != screen:
-        state["trail"] = [*state.get("trail", []), previous][-TRAIL_LENGTH:]
+    trail = state.get("trail", [])
+    if screen in trail:
+        # Back on a screen seen before (e.g. tasks → evidence → saved → tasks): drop the
+        # loop, so Back leads out of it instead of round it.
+        state["trail"] = trail[: trail.index(screen)]
+    elif previous and previous != screen:
+        state["trail"] = [*trail, previous][-TRAIL_LENGTH:]
     state["at"] = screen
     return screen
 

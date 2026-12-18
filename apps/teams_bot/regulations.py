@@ -19,8 +19,15 @@ STATUS = {
 REGULATIONS = LAWS
 BY_CODE = {law["code"]: law for law in REGULATIONS}
 
-# First steps per region (region briefing, control panel, starter checklist), each with
-# the organisation-wide control that finishing it counts towards.
+# First steps for every organisation, whatever its regions (starter checklist, control
+# panel), each with the organisation-wide control that finishing it counts towards.
+FIRST_STEPS_EVERYWHERE = [
+    ("Approve your AI policy", "GOV-02"),
+    ("Name an accountable owner for AI", "GOV-01"),
+    ("Register every AI system you build, buy or use", "INV-01"),
+    ("Train staff on safe and lawful AI use", "GOV-03"),
+]
+# First steps per region (region briefing, control panel, starter checklist).
 FIRST_STEPS = {
     "cn": [
         ("Check algorithm filing requirements", "REG-01"),
