@@ -457,7 +457,7 @@ def test_start_trial_shows_trial_started_and_saves_end_date(team):
 
 def test_trial_card_opens_iso_readiness(team):
     after = press(trial_started(), "🏅 ISO 42001 readiness")
-    assert "ISO/IEC 42001 certification readiness" in texts(after)
+    assert title(after) == "Are you ready for certification?"
 
 
 def test_people_lists_the_team_members(team):
@@ -567,8 +567,8 @@ def test_control_panel_buttons(team):
     settings_card = press(fourteen, "⚙️ Settings")
     assert title(settings_card) == "⚙️ Settings"
     assert "Compliance by region" in texts(press(fourteen, "🌍 Region reports"))
-    assert "Compliance level" in texts(press(fourteen, "📊 Compliance report"))
-    assert "certification readiness" in texts(press(fourteen, "🏅 ISO 42001 readiness"))
+    assert title(press(fourteen, "📊 Compliance report")) == "Compliance report"
+    assert title(press(fourteen, "🏅 ISO 42001 readiness")) == "Are you ready for certification?"
     assert title(press(fourteen, "📜 AI policy")) == "Your AI governance policy is ready"
     # People and roles opens team setup 1 of 3; Save comes back to the hub.
     people = press(fourteen, "👥 People and roles")
@@ -688,7 +688,7 @@ def test_welcome_card_buttons_open_the_compliance_report(team, posts):
     assert "Compliance report" in texts(after) and "Northwind Group" in texts(after)
 
     after = press(onboarding.reports_welcome_card({}), "📊 Compliance report")
-    assert "Compliance level" in texts(after)
+    assert title(after) == "Compliance report"
 
 
 def test_no_dashboard_channel_means_no_posts_but_setup_still_finishes(team, posts):
@@ -732,36 +732,34 @@ def test_start_checklist_opens_the_starter_checklist(db):
 def test_library_lists_laws_and_opens_the_detail(db):
     welcome = onboarding.governance_welcome_card(library_state())
     library = press(welcome, "📚 Regulation library")
-    assert title(library) == "Regulation library (15)"
-    assert "✅ in force · ⏳ phasing in · 📝 draft · 💡 proposed · 🤝 voluntary" in texts(library)
-    assert buttons(library) == []  # the laws' buttons are in the card body
+    assert title(library) == "Regulation library"
+    assert "15 laws and frameworks, 1 tracked for you." in texts(library)
+    assert buttons(library) == ["⏰ Deadlines"]
 
     detail = press(library, "🇨🇳 China AI rules")
-    assert title(detail) == "CN · China AI rules"
+    assert title(detail) == "Regulation library"  # the law opens in its row
     body = texts(detail)
     assert "Cyberspace Administration of China (CAC)" in body
     assert "PIPL fines up to RMB 50m" in body
-    assert "📅 2023-08-15 – Interim Measures for Generative AI Services" in body
-    assert "**Obligations (6)** · mapped to ISO/IEC 42001" in body
-    assert "PIPL Art. 24, 55: Transparent and fair automated decisions" in body
-    assert "→ ISO A.7.3, A.7.5, 6.1.4" in body
-
-    assert buttons(detail) == []
-    back = press(detail, "← Back")
-    assert title(back) == "Regulation library (15)"
+    assert "● Passed · 15 August 2023 · Interim Measures for Generative AI Services" in body
+    assert "6 REQUIREMENTS" in body
+    assert "Transparent and fair automated decisions" in body
+    assert "PIPL Art. 24, 55 · ISO 42001 A.7.3, A.7.5, 6.1.4" in body
+    assert "Regulator" not in texts(library)  # closed until a law is pressed
 
 
 def test_library_shows_every_law_whatever_the_regions():
     card = onboarding.regulation_library_card(library_state(["in"]))
-    assert title(card) == "Regulation library (15)"
+    assert "15 laws and frameworks, 0 tracked for you." in texts(card)
+    assert "TRACKED FOR YOU" not in texts(card) and "ALSO IN THE LIBRARY" in texts(card)
 
 
 def test_unknown_law_code_is_ignored(db):
     library = onboarding.regulation_library_card(library_state())
-    action = next(b for b in library["body"] if b.get("type") == "ActionSet")["actions"][1]
+    action = next(a for a in all_actions(library["body"]) if a["title"] == "🇦🇪 UAE AI framework")
     action["data"]["law"] = "not-a-law"
-    detail = press(library, "🇦🇪 UAE AI framework")
-    assert title(detail) == "KSA · SDAIA RAI Policy"  # the first law in the library
+    after = press(library, "🇦🇪 UAE AI framework")
+    assert title(after) == "Regulation library" and "Regulator" not in texts(after)
 
 
 def test_no_deadlines_in_the_next_year(db):
@@ -871,8 +869,12 @@ def test_assess_saves_the_system_and_shows_the_assessment(team):
     assert "PIPL Art. 24, 55" in body
     assert "Algorithm filing" not in body
     assert "**China AI rules**" in body and "**ISO/IEC 42001**" in body
-    assert "Context of the organisation" in body and "Show 12 more" in body
-    assert "Add evidence" in body_buttons(twenty)
+    assert "Add evidence: Transparency notice to users" in body_buttons(twenty)
+    assert "Context of the organisation" not in body  # only the first law is open
+    iso = press(twenty, "⚖️ ISO/IEC 42001")
+    assert title(iso) == "CV Screening Assistant"
+    assert "Context of the organisation" in texts(iso) and "and 12 more · see Gaps" in texts(iso)
+    assert "User agreements" not in texts(iso)
     assert body_buttons(twenty)[-2:] == ["🧾 Record evidence", "📊 Compliance report"]
     assert buttons(twenty) == ["✏️ Edit answers", "🎯 Gaps"]
 
@@ -915,26 +917,26 @@ def test_owner_must_be_a_team_member(team):
 
 def test_gaps_show_the_next_best_actions(team):
     twentyfour = press(assess(register()), "🎯 Gaps")
-    assert title(twentyfour) == "🎯 Next best actions"
+    assert title(twentyfour) == "Next best actions"
     body = texts(twentyfour)
-    assert ("**1** 📜 **AI policy & acceptable-use standard** (GOV-02) – Organisation-wide") in body
-    assert (
-        "**3** 📢 **Transparency notice to users** (TRN-01) – CV Screening Assistant\\n\\n"
-        "closes 3 obligation(s): China AI rules, ISO/IEC 42001"
-    ) in body
-    assert "and 25 more" in body  # 29 controls in all
-    assert buttons(twentyfour) == [
-        "📋 Work through them",
-        "📊 Compliance report",
-    ]
+    assert "What is missing for CV Screening Assistant, most useful first." in body
+    assert "29 open gaps" in body  # 29 controls in all
+    assert "11 organisation-wide · 18 for one system" in body
+    assert "📜 **AI policy & acceptable-use standard**" in body
+    assert "CV Screening Assistant · China AI rules, ISO/IEC 42001" in body
+    assert "Show 21 more" in body
+    assert "Show 21 more" in body_buttons(twentyfour)
+    assert body_buttons(twentyfour)[-2:] == ["📋 Work through them", "📊 Compliance report"]
+    form = press(twentyfour, "🧾 AI policy & acceptable-use standard")
+    assert find_input(form, "ev_control")["value"] == "GOV-02"
     tasks = press(twentyfour, "📋 Work through them")
-    assert title(tasks) == "📋 Your next 5 task(s)"
+    assert title(tasks) == "What to do next"
 
 
 def test_actions_without_china_only_close_iso_obligations(team):
     body = texts(press(assess(register(), sys_regions="eu"), "🎯 Gaps"))
     assert "China AI rules" not in body
-    assert "closes 3 obligation(s): EU AI Act, ISO/IEC 42001" in body
+    assert "CV Screening Assistant · EU AI Act, ISO/IEC 42001" in body
 
 
 # --- evidence, tasks and the starter checklist (screens 21, 22, 23, 27) -----------------
@@ -950,16 +952,19 @@ def body_buttons(card):
 
 def test_my_tasks_lists_the_next_five_with_buttons(team):
     twentythree = press(press(assess(register()), "🎯 Gaps"), "📋 Work through them")
+    assert title(twentythree) == "What to do next"
     body = texts(twentythree)
+    assert "29 open tasks" in body and "Here are the 5 to start with." in body
+    assert "1 AI system" in body
     assert "**1** 📜 **AI policy & acceptable-use standard** · Organisation-wide" in body
     assert "**3** 📢 **Transparency notice to users** · CV Screening Assistant" in body
-    assert "Closes 3 obligation(s) in China AI rules, ISO/IEC 42001" in body
+    assert "Counts towards 3 requirements in China AI rules, ISO/IEC 42001" in body
     assert "**5** 🏛️ **AI governance structure & accountable owner** · Organisation-wide" in body
-    assert "Closes 2 obligation(s) in ISO/IEC 42001" in body
-    assert "Ranked by how many legal obligations each one closes." in body
-    buttons = body_buttons(twentythree)
-    assert buttons[:2] == ["1 · 🧾 Record evidence", "1 · ➖ Not applicable"]
-    assert len(buttons) == 10
+    assert "Counts towards 2 requirements in ISO/IEC 42001" in body
+    found = body_buttons(twentythree)
+    assert found[:2] == ["1 · 🧾 Record evidence", "1 · ➖ Not applicable"]
+    assert found[10:] == ["🎯 See all gaps", "📊 Compliance report"]
+    assert buttons(twentythree) == ["➕ Register AI system", "↺ Start the tasks again"]
 
 
 def test_record_evidence_saves_and_leaves_the_task_list(team):
@@ -1024,7 +1029,7 @@ def test_recording_again_replaces_and_prefills(team):
     twenty = assess(register())
     save = {"ev_control": "IMP-01", "ev_link": "https://x.example/1"}
     press(press(twenty, "🧾 Record evidence"), "Save ✅", ev_status="partial", **save)
-    again = add_evidence(twenty, "IMP-01")
+    again = add_evidence(press(twenty, "🎯 Gaps"), "IMP-01")
     inputs = {b["id"]: b for b in again["body"] if "id" in b}
     assert inputs["ev_status"]["value"] == "partial"
     assert inputs["ev_link"]["value"] == "https://x.example/1"
@@ -1034,17 +1039,31 @@ def test_recording_again_replaces_and_prefills(team):
 
 def test_not_applicable_closes_the_task(team):
     twentythree = press(press(assess(register()), "🎯 Gaps"), "📋 Work through them")
-    thirtyfive = press(twentythree, "2 · ➖ Not applicable")
-    assert (
-        "➖ ⚖️ **Algorithmic / fundamental-rights impact assessment** marked "
-        "**not applicable** for CV Screening Assistant."
-    ) in texts(thirtyfive)
-    assert buttons(thirtyfive) == ["➡️ Next task", "📋 My tasks", "🔎 Open assessment"]
+    after = press(twentythree, "2 · ➖ Not applicable")
+    assert title(after) == "What to do next"  # stays on My tasks
+    assert "Algorithmic / fundamental-rights impact assessment marked not applicable." in texts(
+        after
+    )
+    assert "**Algorithmic / fundamental-rights impact assessment**" not in texts(after)
     assert [(r["control"], r["status"]) for r in evidence()] == [("IMP-01", "na")]
 
-    after = press(thirtyfive, "📋 My tasks")
-    assert title(after) == "📋 Your next 5 task(s)"
-    assert "Algorithmic / fundamental-rights impact assessment" not in texts(after)
+    undone = press(after, "↩️ Undo")
+    assert title(undone) == "What to do next"
+    assert "is back in your tasks." in texts(undone)
+    assert "**Algorithmic / fundamental-rights impact assessment**" in texts(undone)
+    assert evidence() == []
+    assert "↩️ Undo" not in body_buttons(undone)
+
+
+def test_undo_puts_back_what_was_recorded_before(team):
+    twenty = assess(register())
+    press(press(twenty, "🧾 Record evidence"), "Save ✅", ev_control="IMP-01", ev_status="planned")
+    tasks = press(press(twenty, "🎯 Gaps"), "📋 Work through them")
+    number = next(t for t in all_texts(tasks) if "Algorithmic" in t).split("**")[1]
+    after = press(tasks, f"{number} · ➖ Not applicable")
+    assert [r["status"] for r in evidence()] == ["na"]
+    press(after, "↩️ Undo")
+    assert [r["status"] for r in evidence()] == ["planned"]
 
 
 def test_my_tasks_from_control_panel_uses_the_latest_system(team):
@@ -1057,7 +1076,7 @@ def test_my_tasks_from_control_panel_uses_the_latest_system(team):
 def test_my_tasks_without_a_system_shows_organisation_tasks(team):
     fourteen = press(full_setup(), "🚀 Finish setup")
     tasks = press(fourteen, "📋 My tasks")
-    assert title(tasks) == "📋 Your next 5 task(s)"
+    assert title(tasks) == "What to do next"
     assert "Organisation-wide" in texts(tasks) and "CV Screening" not in texts(tasks)
 
 
@@ -1117,6 +1136,44 @@ def fact(name, value):
     return f'"title": "{name}", "value": "{value}"'
 
 
+def all_texts(card):
+    """Every TextBlock's text on the card, nested ones included."""
+    found = []
+
+    def walk(items):
+        for item in items:
+            if item.get("type") == "TextBlock":
+                found.append(item["text"])
+            for column in item.get("columns", []):
+                walk(column.get("items", []))
+            walk(item.get("items", []))
+
+    walk(card["body"])
+    return found
+
+
+def score(card, name):
+    """The score shown next to `name` on a report row ("**name**" … "37%")."""
+
+    def walk(items):
+        for item in items:
+            columns = item.get("columns") or []
+            if len(columns) == 2 and columns[0]["items"]:
+                first = columns[0]["items"][0]
+                if first.get("text") == f"**{name}**" and columns[1]["items"]:
+                    return columns[1]["items"][0]["text"]
+            for column in columns:
+                found = walk(column.get("items", []))
+                if found:
+                    return found
+            found = walk(item.get("items", []))
+            if found:
+                return found
+        return None
+
+    return walk(card["body"])
+
+
 def with_impact_assessment():
     """A registered system (China, personal data, chats) with IMP-01 implemented."""
     twenty = assess(register())
@@ -1131,14 +1188,15 @@ def with_impact_assessment():
 
 
 def test_compliance_report_before_any_evidence(team):
-    body = texts(press(assess(register()), "📊 Compliance report"))
-    assert "Compliance report" in body and "Northwind Group" in body
+    report = press(assess(register()), "📊 Compliance report")
+    body = texts(report)
+    assert title(report) == "Compliance report" and "Northwind Group ·" in body
     assert '"text": "0%"' in body and "🔴 At risk" in body
-    assert fact("ISO/IEC 42001", "0%") in body and fact("China AI rules", "0%") in body
+    assert "Best next step: AI policy & acceptable-use standard." in body
+    assert score(report, "ISO/IEC 42001") == "0%" and score(report, "China AI rules") == "0%"
     assert '"text": "29"' in body  # open gaps: 18 for the system, 11 organisation-wide
-    assert "**1** 📜 **AI policy & acceptable-use standard** · Organisation-wide" in body
-    assert "Closes 3 legal obligations" in body
-    assert "🏅 **ISO/IEC 42001 0%** · Getting started" in body
+    assert "Counts towards 3 requirements" in body
+    assert score(report, "CV Screening Assistant") == "0%"  # by AI system
 
 
 def test_compliance_report_scores_recorded_evidence(team):
@@ -1146,50 +1204,44 @@ def test_compliance_report_scores_recorded_evidence(team):
     body = texts(report)
     # The impact assessment closes 3 of ISO/IEC 42001's areas and no China duty here.
     assert '"text": "6%"' in body
-    assert fact("China AI rules", "0%") in body and fact("ISO/IEC 42001", "7%") in body
+    assert score(report, "China AI rules") == "0%" and score(report, "ISO/IEC 42001") == "7%"
     assert '"text": "28"' in body
-    assert "**2** 📢 **Transparency notice to users**" in body
-    assert "Impact assessment" not in body  # 100%, so not among the weakest areas
-    assert fact("Governance", "0%") in body
-    assert "🏅 **ISO/IEC 42001 7%** · Getting started" in body
-    assert buttons(report) == ["📄 Open full report", "🏅 ISO 42001"]
+    assert score(report, "Governance") == "0%"  # among the weakest areas
+    assert score(report, "Impact assessment") is None  # 100%, so not among them
+    assert body_buttons(report)[-2:] == ["📄 Open full report", "🏅 ISO 42001 readiness"]
+    assert buttons(report) == []
 
 
 def test_partly_in_place_counts_half_and_not_applicable_is_left_out(team):
     twenty = assess(register())
     form = press(twenty, "🧾 Record evidence")
     press(form, "Save ✅", ev_control="TRN-01", ev_status="partial", ev_note="Draft notice")
-    body = texts(press(twenty, "📊 Compliance report"))
-    assert fact("China AI rules", "25%") in body  # half of 1 of its 2 duties
+    assert score(press(twenty, "📊 Compliance report"), "China AI rules") == "25%"
 
     tasks = press(press(twenty, "🎯 Gaps"), "📋 Work through them")
     press(tasks, "3 · ➖ Not applicable")  # TRN-01 is still listed (partly in place)
-    body = texts(press(twenty, "📊 Compliance report"))
-    assert fact("China AI rules", "0%") in body  # 0 of 1 once TRN-01 is left out
+    # 0 of 1 once TRN-01 is left out
+    assert score(press(twenty, "📊 Compliance report"), "China AI rules") == "0%"
 
 
 def test_iso_readiness_by_clause_and_annex(team):
-    twentysix = press(press(with_impact_assessment(), "📊 Compliance report"), "🏅 ISO 42001")
+    report = press(with_impact_assessment(), "📊 Compliance report")
+    twentysix = press(report, "🏅 ISO 42001 readiness")
     body = texts(twentysix)
-    assert '"text": "7%"' in body and "ISO/IEC 42001 certification readiness" in body
-    assert fact("4. Context of the organisation", "0%") in body
-    assert fact("6. Planning", "25%") in body and fact("8. Operation", "33%") in body
-    assert fact("A.5 Assessing impacts of AI systems", "50%") in body
-    assert fact("A.10 Third-party and customer relationships", "0%") in body
-    assert (
-        "**1** 📢 **Transparency notice to users**\\n\\n"
-        "ISO Cl. 7, A.8 · also closes duties in 12 laws"
-    ) in body
-    assert "Certification is granted by an accredited body" in body
-    assert buttons(twentysix) == [
-        "📄 Statement of Applicability",
-        "🧾 Transparency notice to users",
-        "🧾 Bias & fairness testing",
-    ]
-    form = press(twentysix, "🧾 Bias & fairness testing")
-    inputs = {b["id"]: b for b in form["body"] if "id" in b}
-    assert inputs["ev_control"]["value"] == "FAIR-01"
-    assert "For **CV Screening Assistant**" in texts(form)
+    assert title(twentysix) == "Are you ready for certification?"
+    assert '"text": "7%"' in body and "Getting started" in body
+    assert "● Getting started  →  ○ Building the management system" in body
+    assert score(twentysix, "4 Context of the organisation") == "0%"
+    assert score(twentysix, "6 Planning") == "25%" and score(twentysix, "8 Operation") == "33%"
+    assert score(twentysix, "A.5 Assessing impacts of AI systems") == "50%"
+    assert score(twentysix, "A.10 Third-party and customer relationships") == "0%"
+    assert "📢 **Transparency notice to users**" in body
+    assert "ISO Cl. 7, A.8 · Also used by 12 laws" in body
+    assert "Only an accredited body can certify you." in body
+    found = body_buttons(twentysix)
+    assert found[-2:] == ["📄 Statement of Applicability", "📊 Compliance report"]
+    form = press(twentysix, "Add evidence")
+    assert find_input(form, "ev_control")["value"] == "TRN-01"
 
 
 def test_weekly_digest_message_posts_the_digest(team):
@@ -1214,7 +1266,7 @@ def test_weekly_digest_message_posts_the_digest(team):
     assert "Closes" not in body
     assert buttons(card) == ["📊 Compliance report", "🎯 All gaps"]
     gaps = press(card, "🎯 All gaps")
-    assert title(gaps) == "🎯 Next best actions"
+    assert title(gaps) == "Next best actions"
     assert "CV Screening Assistant" in texts(gaps)  # the latest registered system
 
 
@@ -1245,7 +1297,7 @@ def test_back_retraces_the_screens_visited(team):
     twenty = assess(register())
     gaps = press(twenty, "🎯 Gaps")
     tasks = press(gaps, "📋 Work through them")
-    assert title(press(tasks, "← Back")) == "🎯 Next best actions"
+    assert title(press(tasks, "← Back")) == "Next best actions"
     assert title(press(press(tasks, "← Back"), "← Back")) == "CV Screening Assistant"
     # Going back never saves again: the system is saved once.
     press(twenty, "← Back")
@@ -1265,15 +1317,13 @@ def test_welcome_posts_and_digest_go_back_to_the_control_panel(team, posts):
 def test_no_open_tasks_and_start_again(team):
     fourteen = press(full_setup(), "🚀 Finish setup")
     tasks = press(fourteen, "📋 My tasks")
-    assert buttons(tasks) == ["↺ Start the tasks again"]
     for _ in range(11):  # the eleven organisation-wide tasks
-        tasks = press(press(tasks, "1 · ➖ Not applicable"), "📋 My tasks")
-    assert title(tasks) == "🎉 No open tasks."
-    assert "Every applicable control has evidence." in texts(tasks)
-    assert buttons(tasks) == ["📊 Compliance report", "↺ Start the tasks again"]
+        tasks = press(tasks, "1 · ➖ Not applicable")
+    assert "No open tasks" in texts(tasks) and "🎉 No open tasks." in texts(tasks)
+    assert "Every control that applies has evidence." in texts(tasks)
 
     again = press(tasks, "↺ Start the tasks again")
-    assert title(again) == "📋 Your next 5 task(s)"
+    assert title(again) == "What to do next"
     assert evidence() == []
 
 
@@ -1282,33 +1332,39 @@ def test_no_open_tasks_and_start_again(team):
 
 def test_library_lists_every_law_with_a_button_each(db):
     library = press(onboarding.governance_welcome_card(library_state()), "📚 Regulation library")
-    assert title(library) == "Regulation library (15)"
     body = texts(library)
-    assert "📝 **SDAIA RAI Policy** – KSA Saudi Arabia · `sa-rai-policy`" in body
-    assert "⏳ **EU AI Act** – EU European Union · `eu-ai-act`" in body
-    assert "✅ **Colorado AI Act** – US Colorado · `us-co-ai-act`" in body
-    assert "_and 7 more_" in body
-    laws = body_buttons(library)
+    assert "TRACKED FOR YOU" in body and "ALSO IN THE LIBRARY" in body
+    assert "**CN · China AI rules**" in body
+    assert "Saudi Arabia · 📝 Draft" in body
+    laws = [t for t in body_buttons(library) if t != "🔎 Search"]
     assert len(laws) == 15
-    assert laws[:3] == ["🇸🇦 SDAIA RAI Policy", "🇦🇪 UAE AI framework", "🇪🇺 EU AI Act"]
-    assert "🇺🇸 Texas TRAIGA" in laws and "🇨🇳 China AI rules" in laws
+    assert laws[:3] == ["🇨🇳 China AI rules", "🇸🇦 SDAIA RAI Policy", "🇦🇪 UAE AI framework"]
+    assert "🇺🇸 Texas TRAIGA" in laws
+
+    found = press(library, "🔎 Search", find="colorado")
+    assert [t for t in body_buttons(found) if t != "🔎 Search"] == ["🇺🇸 Colorado AI Act"]
+    assert value_of(found, "find") == "colorado"
+    nothing = press(library, "🔎 Search", find="zzz")
+    assert "Nothing matches your search." in texts(nothing)
+    everything = press(nothing, "🔎 Search", find="")  # a cleared search shows all again
+    assert len([t for t in body_buttons(everything) if t != "🔎 Search"]) == 15
 
 
 def test_law_detail_shows_notes_open_items_and_more_obligations(db):
     library = press(onboarding.governance_welcome_card(library_state()), "📚 Regulation library")
     eu = press(library, "🇪🇺 EU AI Act")
     body = texts(eu)
-    assert title(eu) == "EU · EU AI Act"
     assert "European AI Office; national market surveillance authorities" in body
-    assert "📅 2025-02-02 – Prohibitions (Art. 5) and AI literacy (Art. 4) apply" in body
+    assert "2 February 2025 · Prohibitions (Art. 5) and AI literacy (Art. 4) apply" in body
     assert "Digital Omnibus" in body
-    assert "**Obligations (23)** · mapped to ISO/IEC 42001" in body
-    assert "🔹 Art. 4: Ensure sufficient AI literacy of staff → ISO 7.2, 7.3, A.4.6" in body
-    assert "_and 16 more_" in body
+    assert "23 REQUIREMENTS" in body
+    assert "Ensure sufficient AI literacy of staff" in body
+    assert "Art. 4 · ISO 42001 7.2, 7.3, A.4.6" in body
+    assert "and 16 more" in body
 
     sdaia = press(library, "🇸🇦 SDAIA RAI Policy")
-    assert "**Open items:** Effective dates and phase-in timetable" in texts(sdaia)
-    assert "📅 TBC – Phase 1" in texts(sdaia)
+    assert "Open items: Effective dates and phase-in timetable" in texts(sdaia)
+    assert "○ Ahead · TBC · Phase 1" in texts(sdaia)
 
 
 def test_regions_cover_their_states_and_country():
@@ -1425,7 +1481,8 @@ def ai_policy():
 
 
 def link(card, title_text):
-    action = next(a for a in card["actions"] if a["title"] == title_text)
+    found = [*card["actions"], *all_actions(card["body"])]
+    action = next(a for a in found if a.get("title") == title_text)
     assert action["type"] == "Action.OpenUrl"
     return action["url"]
 
@@ -1557,13 +1614,13 @@ def test_change_policy_details(team):
 def test_report_and_iso_open_their_documents(team):
     twenty = assess(register())
     report = press(twenty, "📊 Compliance report")
-    assert buttons(report) == ["📄 Open full report", "🏅 ISO 42001"]
+    assert body_buttons(report)[-2:] == ["📄 Open full report", "🏅 ISO 42001 readiness"]
     page = open_link(link(report, "📄 Open full report")).content.decode()
     assert "Compliance by regulation" in page and "China AI rules" in page
     assert "Open gaps, best first" in page
 
-    iso = press(report, "🏅 ISO 42001")
-    assert buttons(iso)[0] == "📄 Statement of Applicability"
+    iso = press(report, "🏅 ISO 42001 readiness")
+    assert "📄 Statement of Applicability" in body_buttons(iso)
     page = open_link(link(iso, "📄 Statement of Applicability")).content.decode()
     assert "Statement of Applicability" in page and "Context of the organisation" in page
 
@@ -1590,17 +1647,13 @@ def test_back_leads_out_of_the_tasks_evidence_loop(team):
         form = press(tasks, "1 · 🧾 Record evidence")
         saved = press(form, "Save ✅", ev_status="planned", ev_link="", ev_note="")
         tasks = press(saved, "📋 My tasks")
-    assert title(press(tasks, "← Back")) == "🎯 Next best actions"
+    assert title(press(tasks, "← Back")) == "Next best actions"
 
 
 def test_recorded_evidence_closes_an_organisation_task_without_a_system(team):
     """The tester's case: a Global organisation, no AI system, task 2 recorded."""
     tasks = press(press(full_setup(), "🚀 Finish setup"), "📋 My tasks")
-    name_of_task_2 = [
-        b["text"]
-        for b in tasks["body"]
-        if b.get("type") == "TextBlock" and b["text"].startswith("**2**")
-    ][0]
+    name_of_task_2 = [t for t in all_texts(tasks) if t.startswith("**2**")][0]
     form = press(tasks, "2 · 🧾 Record evidence")
     control = next(b for b in form["body"] if b.get("id") == "ev_control")["value"]
     saved = press(
@@ -1624,11 +1677,7 @@ def test_partly_done_evidence_says_the_task_stays_and_shows_in_my_tasks(team):
     saved = press(form, "Save ✅", ev_status="partial", ev_link="", ev_note="Drafting")
     assert "This task stays in My tasks until it is implemented" in texts(saved)
     tasks = press(saved, "📋 My tasks")
-    first = [
-        b["text"]
-        for b in tasks["body"]
-        if b.get("type") == "TextBlock" and b["text"].startswith("**1**")
-    ][0]
+    first = [t for t in all_texts(tasks) if t.startswith("**1**")][0]
     assert first.endswith("· 🟨 Partly in place")
 
 
@@ -1968,3 +2017,144 @@ def test_next_task_opens_the_evidence_form_for_it(team):
     form = press(saved, "➡️ Next task")
     assert title(form) == "Record evidence"
     assert find_input(form, "ev_control")["value"] == "GOV-02"  # the task that closes most
+
+
+# --- reports and the library: usage, card size, the whole flow --------------------------
+
+
+def test_reports_and_library_use_is_recorded(team):
+    twenty = assess(register())
+    report = press(twenty, "📊 Compliance report")
+    press(report, "🏅 ISO 42001 readiness")
+    library = press(onboarding.governance_welcome_card(system_state()), "📚 Regulation library")
+    press(library, "🔎 Search", find="china")
+    signup = TeamsSignup.objects.get(tenant_id=TENANT)
+    assert signup.report_viewed_at and signup.iso_viewed_at and signup.library_searched_at
+
+
+def test_big_cards_fit_in_a_teams_message(team):
+    """Teams refuses cards over about 28 KB."""
+    twenty = assess(register(), sys_regions="eu,cn,us,us-co,us-ca,uk,sg,ca")
+    report = press(twenty, "📊 Compliance report")
+    library = press(
+        press(onboarding.governance_welcome_card(system_state()), "📚 Regulation library"),
+        "🇪🇺 EU AI Act",
+    )
+    for card in (twenty, report, library, press(report, "🏅 ISO 42001 readiness")):
+        assert len(json.dumps(card, ensure_ascii=False).encode()) < 28_000, title(card)
+
+
+def test_the_whole_flow_from_screen_one_to_the_library(team, posts):
+    """Every screen in the design order, pressing what a new organisation would."""
+    TeamsWorkspace.objects.filter(tenant_id=TENANT).update(dashboard_channel_id="19:dash@thread")
+    one = onboarding.first_card()
+    two = press(one, "Looks good, continue →")
+    three = press(two, "Continue to Microsoft Teams →", regions="cn", agree="true")
+    four = press(three, "Add to Microsoft Teams →", plan="pro", org="Northwind Group", agree="true")
+    five = press(four, "Accept ✓")
+    six = press(five, "🚀 Start")
+    seven = press(six, "Next ➡️", org="Northwind Group", sector="financial", size="lt50", hq="cn")
+    eight = press(
+        seven,
+        "Create my policy 📜",
+        laws="cn",
+        standards="iso42001",
+        owner="CRO",
+        approver="board",
+        iso_months="12",
+    )
+    nine = press(eight, "⭐ Compare plans")
+    ten = press(nine, "🚀 Start 14-day Pro trial")
+    eleven = press(ten, "⚙️ Set up your team and channels")
+    twelve = press(eleven, "Next ➡️", compliance="aad-2", default_role="viewer")
+    thirteen = press(twelve, "Review ✅", remind="30,7,1", digest="monday", privacy="private")
+    fourteen = press(thirteen, "🚀 Finish setup")
+    welcome = posts.call_args.args[3]["attachments"][0]["content"]
+    briefing = press(fourteen, "🗺️ Region briefing")
+    nineteen = press(briefing, "➕ Register AI system")
+    twenty = assess(nineteen)
+    twentyone = press(twenty, "🧾 Record evidence")
+    twentytwo = press(
+        twentyone, "Save ✅", ev_control="TRN-01", ev_status="implemented", ev_note="Live"
+    )
+    tasks = press(twentytwo, "📋 My tasks")
+    gaps = press(tasks, "🎯 See all gaps")
+    report = press(gaps, "📊 Compliance report")
+    iso = press(report, "🏅 ISO 42001 readiness")
+    library = press(welcome, "📚 Regulation library")
+
+    titles = [
+        title(card)
+        for card in (one, two, three, four, five, six, seven, eight, nine, ten, eleven, twelve)
+    ]
+    assert titles == [
+        "What iso42001ready will be able to do",
+        "Where do you build, sell or use AI?",
+        "Try iso42001ready as your team would",
+        "iso42001ready is asking to join Northwind Group",
+        "iso42001ready is installed",
+        "Tell iso42001ready about your organisation",
+        "Pick what your AI policy covers",
+        "Your AI governance policy is ready",
+        "Compliance tracking is part of iso42001ready Pro",
+        "Your 14-day Pro trial has started",
+        "Who should be involved?",
+        "How should we keep you posted?",
+    ]
+    assert [
+        title(card)
+        for card in (
+            thirteen,
+            fourteen,
+            welcome,
+            briefing,
+            nineteen,
+            twenty,
+            twentyone,
+            twentytwo,
+            tasks,
+            gaps,
+            report,
+            iso,
+            library,
+        )
+    ] == [
+        "Check your setup",
+        "Your AI compliance hub is open",
+        "Welcome to your AI compliance hub",
+        "What applies where you operate",
+        "Register an AI system",
+        "CV Screening Assistant",
+        "Record evidence",
+        "Evidence saved",
+        "What to do next",
+        "Next best actions",
+        "Compliance report",
+        "Are you ready for certification?",
+        "Regulation library",
+    ]
+    # Back always returns to the screen before.
+    pairs = [
+        (two, one),
+        (three, two),
+        (four, three),
+        (seven, six),
+        (twelve, eleven),
+        (thirteen, twelve),
+        (gaps, tasks),
+        (report, gaps),
+        (iso, report),
+    ]
+    for card, before in pairs:
+        assert title(press(card, "← Back")) == title(before)
+    # Back from the assessment opens the saved system's answers to change.
+    assert title(press(twenty, "← Back")) == "Edit CV Screening Assistant"
+
+    saved = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding
+    assert saved["signup"]["org"] == "Northwind Group" and saved["setup"]["sector"] == "financial"
+    assert saved["team_setup"]["default_role"] == "viewer" and saved["pro_trial"]
+    assert [s["name"] for s in saved["systems"]] == ["CV Screening Assistant"]
+    assert [(e["control"], e["status"]) for e in saved["evidence"]] == [("TRN-01", "implemented")]
+    signup = TeamsSignup.objects.get(tenant_id=TENANT)
+    assert signup.step == 15 and signup.completed
+    assert signup.systems_count == 1 and signup.evidence_count == 1 and signup.report_viewed_at

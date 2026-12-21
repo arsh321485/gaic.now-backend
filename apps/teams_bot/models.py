@@ -103,6 +103,10 @@ class TeamsSignup(models.Model):
     systems_count = models.PositiveIntegerField(default=0)
     first_evidence_at = models.DateTimeField(null=True, blank=True)
     evidence_count = models.PositiveIntegerField(default=0)
+    # Reports and the library: when the organisation last used them
+    report_viewed_at = models.DateTimeField(null=True, blank=True)
+    iso_viewed_at = models.DateTimeField(null=True, blank=True)
+    library_searched_at = models.DateTimeField(null=True, blank=True)
     # {"name", "aad"} of whoever pressed the last button
     updated_by = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)

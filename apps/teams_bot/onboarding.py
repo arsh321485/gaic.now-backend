@@ -96,15 +96,28 @@ def _row(icon, title, detail, color="Default"):
     }
 
 
-def _go(title, to, state, primary=False, keep_inputs=True, **extra):
+# What a slim button carries; the rest is read back from what was saved (_rehydrate).
+SLIM_KEYS = ("name", "aad", "at", "trail", "sys_id", "report_region", "law", "find", "open_law")
+
+
+def _go(title, to, state, primary=False, keep_inputs=True, slim=False, **extra):
+    """
+    A button. Its data carries the answers so far ("s"). Cards with many buttons
+    (assessment, gaps, report, library) use slim ones, so the card stays under the
+    size Teams accepts (about 28 KB).
+    """
     # Action.Submit, not Action.Execute: Teams greys out the whole card while an
     # Action.Execute press waits for its answer. A Submit press arrives as a message
     # (views.bot_messages) and the next card replaces this one afterwards.
+    if slim:
+        carried = {k: state[k] for k in SLIM_KEYS if k in state} | {"slim": True}
+    else:
+        carried = _portable(state)
     action = {
         "type": "Action.Submit",
         "title": title,
         # The team member list is looked up again when needed, so cards stay small.
-        "data": {"verb": VERB, "to": to, "s": json.dumps(_portable(state)), **extra},
+        "data": {"verb": VERB, "to": to, "s": json.dumps(carried), **extra},
     }
     if primary:
         action["style"] = "positive"
@@ -253,6 +266,11 @@ def _hero(step, title, subtitle, *below, icon=None, background="hero"):
 
 # Hero progress pictures other than "Step n of 5": (picture, alt text).
 PROGRESS = {
+    "tasks": ("done-tasks", "My tasks"),
+    "gaps": ("done-gaps", "Gaps"),
+    "sys-4": ("sys-4", "Step 4 of 4"),
+    "iso": ("done-iso", "ISO/IEC 42001"),
+    "library": ("done-library", "Library"),
     "briefing": ("done-briefing", "Region briefing"),
     "sys-1": ("sys-1", "Step 1 of 4"),
     "sys-2": ("sys-2", "Step 2 of 4"),
@@ -2014,47 +2032,126 @@ def _law_flag(law):
     return flags.get(law["region"].split("-")[0], "🌐")
 
 
-def regulation_library_card(state, error=None):
-    """Screen 28: every law in the iso42001ready library."""
-    laws = regulations.REGULATIONS
-    lines = [
-        f"{regulations.STATUS[law['status']][0]} **{law['name']}** – "
-        f"{law['short']} {law['place']} · `{law['code']}`"
-        for law in laws[:LIBRARY_LISTED]
-    ]
-    if len(laws) > LIBRARY_LISTED:
-        lines.append(f"_and {len(laws) - LIBRARY_LISTED} more_")
-    legend = " · ".join(f"{icon} {label.lower()}" for icon, label in regulations.STATUS.values())
-    buttons = [
-        _go(f"{_law_flag(law)} {law['name']}", 29, state, keep_inputs=False, law=law["code"])
-        for law in laws
-    ]
-    body = [
+def _law_words(law):
+    return " ".join(
+        [
+            law["name"],
+            law["short"],
+            law["place"],
+            law["summary"],
+            *(o[1] for o in law["obligations"]),
+        ]
+    ).lower()
+
+
+def _law_details(law):
+    """Everything about one law, shown when its row is opened."""
+    today = timezone.localdate().isoformat()
+    items = [
+        _text(law["summary"], size="Small"),
         {
-            "type": "ColumnSet",
-            "columns": [
-                {"type": "Column", "width": "auto", "items": [_text("📚", size="ExtraLarge")]},
-                {
-                    "type": "Column",
-                    "width": "stretch",
-                    "verticalContentAlignment": "Center",
-                    "items": [_title(f"Regulation library ({len(laws)})")],
-                },
+            "type": "FactSet",
+            "spacing": "Small",
+            "facts": [
+                {"title": "Regulator", "value": law["regulator"]},
+                {"title": "Penalties", "value": law["penalties"]},
             ],
         },
-        _text("\n\n".join(lines), spacing="Medium"),
-        _text(legend, size="Small", isSubtle=True, spacing="Medium"),
-        # Teams shows only a few buttons per row, so the laws go in rows of their own.
-        *[
-            {
-                "type": "ActionSet",
-                "spacing": "Small",
-                "actions": buttons[i : i + LIBRARY_BUTTONS_PER_ROW],
-            }
-            for i in range(0, len(buttons), LIBRARY_BUTTONS_PER_ROW)
-        ],
     ]
-    return _plain_card(body, [], error, state)
+    if law["key_dates"]:
+        items.append(_lead("Key dates"))
+        items += [
+            _text(
+                f"{'● Passed' if day <= today else '○ Ahead'} · {_long_date(day)} · {what}",
+                size="Small",
+                spacing="Small",
+            )
+            for day, what in law["key_dates"]
+        ]
+    items += [_hint(note) for note in law["notes"]]
+    items.append(_lead(_plural(law["obligation_count"], "requirement")))
+    for refs, text, iso, *_ in law["obligations"]:
+        items += [_text(text, size="Small", spacing="Small"), _hint(f"{refs} · ISO 42001 {iso}")]
+    more = law["obligation_count"] - len(law["obligations"])
+    if more > 0:
+        items.append(_hint(f"and {more} more"))
+    if law["open_items"]:
+        items.append(_hint(f"Open items: {' · '.join(law['open_items'])}"))
+    return {"type": "Container", "items": items}
+
+
+def regulation_library_card(state, error=None):
+    """Screen 28 (design 25): every law in the library, those tracked for you first."""
+    laws = regulations.REGULATIONS
+    mine = {law["code"] for law in regulations.laws_for(_org_regions(state))}
+    words = (state.get("find") or "").lower().split()
+    shown = [law for law in laws if all(w in _law_words(law) for w in words)]
+    opened = state.get("law")
+
+    def rows(group):
+        items = []
+        for law in group:
+            icon, word = regulations.STATUS[law["status"]]
+            items.append(
+                _link_row(
+                    f"{law['short']} · {law['name']}",
+                    f"{law['place']} · {icon} {word}",
+                    _go(
+                        f"{_law_flag(law)} {law['name']}",
+                        28,
+                        state,
+                        keep_inputs=False,
+                        slim=True,
+                        law=law["code"],
+                    ),
+                )
+            )
+            if law["code"] == opened:
+                items.append(_law_details(law))
+        return items
+
+    body = [
+        _hero(
+            "library",
+            "Regulation library",
+            f"{len(laws)} laws and frameworks, {len(mine)} tracked for you.",
+        ),
+        _columns(
+            [
+                (
+                    "stretch",
+                    [
+                        _field(
+                            "find",
+                            state.get("find", ""),
+                            placeholder="Search by name, place or topic",
+                            max_length=100,
+                        )
+                    ],
+                ),
+                (
+                    "auto",
+                    [
+                        {
+                            "type": "ActionSet",
+                            "actions": [_go("🔎 Search", 28, state, form="library")],
+                        }
+                    ],
+                ),
+            ],
+            spacing="Medium",
+        ),
+    ]
+    tracked = [law for law in shown if law["code"] in mine]
+    others = [law for law in shown if law["code"] not in mine]
+    if tracked:
+        body += [_lead("Tracked for you"), *rows(tracked)]
+    if others:
+        body += [_lead("Also in the library"), *rows(others)]
+    if not shown:
+        body.append(_text("Nothing matches your search.", spacing="Medium"))
+    body += [_notice(state), _error(error)]
+    return _card(body, [_go("⏰ Deadlines", 30, state, keep_inputs=False)])
 
 
 def regulation_detail_card(state, error=None):
@@ -2348,6 +2445,45 @@ REQUIREMENTS_SHOWN = 4
 HIGH_TIERS = {regulations.TIERS[0], "High risk"}
 
 
+def _score_box(percent, word, headline, about, tags=()):
+    """The big score with what it means (assessment, tasks, gaps, report, ISO)."""
+    return _box(
+        _columns(
+            [
+                (
+                    "auto",
+                    [
+                        _text(
+                            f"{percent}%",
+                            size="ExtraLarge",
+                            weight="Bolder",
+                            color="Good" if percent >= 80 else "Attention",
+                        ),
+                        _hint(word),
+                    ],
+                ),
+                (
+                    "stretch",
+                    [
+                        _text(headline, weight="Bolder"),
+                        _text(about, size="Small", spacing="None"),
+                        *(
+                            [_text(" · ".join(tags), size="Small", isSubtle=True, spacing="Small")]
+                            if tags
+                            else []
+                        ),
+                    ],
+                ),
+            ]
+        ),
+        spacing="Medium",
+    )
+
+
+def _plural(count, word):
+    return f"{count} {word}{'' if count == 1 else 's'}"
+
+
 def _system_tier(state):
     """(highest tier, {law code: tier}, banned uses named) for the system on the card."""
     traits = _system_traits(state)
@@ -2407,42 +2543,36 @@ def _score_of(items):
     return _percent(sum(counted), len(counted)) if counted else 100
 
 
-def _requirement(state, title, ref, control, score):
+def _requirement(title, ref, score):
     dot = "🟢" if _met(score) else ("🟡" if score else "⚪")
-    lines = [
-        _columns(
-            [
-                (
-                    "stretch",
-                    [_text(f"{dot} {title}", size="Small"), _hint(ref)],
-                ),
-                (
-                    "auto",
-                    [
-                        {
-                            "type": "ActionSet",
-                            "actions": [
-                                _go(
-                                    "Add evidence",
-                                    21,
-                                    state,
-                                    keep_inputs=False,
-                                    control=control,
-                                    scope="organisation"
-                                    if control in regulations.ORGANISATION_CONTROLS
-                                    else "system",
-                                )
-                            ],
-                        }
-                    ]
-                    if control and not _met(score)
-                    else [],
-                ),
+    return [_text(f"{dot} {title}", size="Small", spacing="Small"), _hint(ref)]
+
+
+def _add_evidence_buttons(state, items, most=3):
+    """Add evidence for the first open controls among these requirements."""
+    controls = []
+    for *_, control, score in items:
+        if control and not _met(score) and control not in controls:
+            controls.append(control)
+    if not controls:
+        return []
+    return [
+        {
+            "type": "ActionSet",
+            "actions": [
+                _go(
+                    f"Add evidence: {regulations.CONTROL[code][1]}",
+                    21,
+                    state,
+                    keep_inputs=False,
+                    slim=True,
+                    control=code,
+                    scope="organisation" if code in regulations.ORGANISATION_CONTROLS else "system",
+                )
+                for code in controls[:most]
             ],
-            spacing="Small",
-        )
+        }
     ]
-    return lines
 
 
 def _review_words(state):
@@ -2535,7 +2665,11 @@ def system_assessment_card(state, error=None):
                 spacing="Medium",
             )
         )
-    for index, (name, tier, items, law) in enumerate(rows):
+    # Only the opened law's requirements are on the card (pressing another opens it):
+    # with every law's in it, a system in many regions makes a card Teams refuses.
+    codes = [law["code"] if law else "iso" for *_, law in rows]
+    opened = state.get("open_law") if state.get("open_law") in codes else codes[0]
+    for (name, tier, items, law), code in zip(rows, codes, strict=True):
         met = sum(_met(score) for *_, score in items)
         if tier == regulations.TIERS[0]:
             about = "This use is banned"
@@ -2545,39 +2679,25 @@ def system_assessment_card(state, error=None):
             about = f"{tier} · No requirements right now"
         open_first = [i for i in items if not _met(i[3])] + [i for i in items if _met(i[3])]
         inside = []
-        for item in open_first[:REQUIREMENTS_SHOWN]:
-            inside += _requirement(state, *item)
+        for title, ref, _, score in open_first[:REQUIREMENTS_SHOWN]:
+            inside += _requirement(title, ref, score)
         if len(open_first) > REQUIREMENTS_SHOWN:
-            extra = []
-            for item in open_first[REQUIREMENTS_SHOWN:]:
-                extra += _requirement(state, *item)
-            inside += [
-                {
-                    "type": "ActionSet",
-                    "actions": [
-                        {
-                            "type": "Action.ToggleVisibility",
-                            "title": f"Show {len(extra)} more",
-                            "targetElements": [f"law-{index}-more"],
-                        }
-                    ],
-                },
-                {
-                    "type": "Container",
-                    "id": f"law-{index}-more",
-                    "isVisible": False,
-                    "items": extra,
-                },
-            ]
+            inside.append(_hint(f"and {len(open_first) - REQUIREMENTS_SHOWN} more · see Gaps"))
+        inside += _add_evidence_buttons(state, open_first)
         upcoming = _next_date(law) if law else None
         if upcoming:
             inside.append(_hint(f"From {_long_date(upcoming[0])}: {upcoming[1]}"))
         if not inside:
             inside.append(_hint("Nothing to do for this system right now."))
-        body += [
-            _toggle_row(name, about, f"law-{index}"),
-            {"type": "Container", "id": f"law-{index}", "isVisible": index == 0, "items": inside},
-        ]
+        body.append(
+            _link_row(
+                name,
+                about,
+                _go(f"⚖️ {name}", 20, state, keep_inputs=False, slim=True, open_law=code),
+            )
+        )
+        if code == opened:
+            body.append({"type": "Container", "items": inside})
     missing = [
         title.split(" ", 1)[1]
         for value, title in SYSTEM_REGIONS
@@ -2619,30 +2739,103 @@ def system_assessment_card(state, error=None):
     )
 
 
-def next_actions_card(state, error=None):
-    """Screen 24: next best actions, the controls that close the most obligations."""
-    _with_latest_system(state)
-    actions = _next_actions(state)
-    lines = [
-        f"**{number}** {a['icon']} **{a['name']}** ({a['code']}) – {a['applies']}\n\n"
-        f"closes {a['closes']} obligation(s): {', '.join(a['laws'])}"
-        for number, a in enumerate(actions[:NEXT_ACTIONS_SHOWN], 1)
-    ]
-    if len(actions) > NEXT_ACTIONS_SHOWN:
-        lines.append(f"and {len(actions) - NEXT_ACTIONS_SHOWN} more")
-    return _plain_card(
-        [
-            _header(state),
-            _title("🎯 Next best actions"),
-            _text("\n\n".join(lines), spacing="Medium"),
-        ],
-        [
-            _go("📋 Work through them", 23, state, primary=True, keep_inputs=False),
-            _go("📊 Compliance report", 25, state, keep_inputs=False),
-        ],
-        error,
-        state,
+GAPS_SHOWN = 8
+
+
+def _gap_row(state, number, gap):
+    return _box(
+        _columns(
+            [
+                ("auto", [_text(f"**{number}**", size="Small")]),
+                (
+                    "stretch",
+                    [
+                        _text(f"{gap['icon']} **{gap['name']}**", size="Small"),
+                        _hint(f"{gap['applies']} · {', '.join(gap['laws'])}"),
+                    ],
+                ),
+                (
+                    "auto",
+                    [
+                        _text(str(gap["closes"]), size="Large", weight="Bolder"),
+                        _hint("requirement" if gap["closes"] == 1 else "requirements"),
+                    ],
+                ),
+            ]
+        ),
+        selectAction=_go(
+            f"🧾 {gap['name']}",
+            21,
+            state,
+            keep_inputs=False,
+            slim=True,
+            control=gap["code"],
+            scope=gap["scope"],
+        ),
+        spacing="Small",
     )
+
+
+def next_actions_card(state, error=None):
+    """Screen 24 (design 22): next best actions, the controls that close the most."""
+    _with_latest_system(state)
+    gaps = _next_actions(state)
+    whole = sum(g["scope"] == "organisation" for g in gaps)
+    tags = []
+    if whole:
+        tags.append(f"{whole} organisation-wide")
+    if len(gaps) > whole:
+        tags.append(f"{len(gaps) - whole} for one system")
+    rows = [_gap_row(state, number, gap) for number, gap in enumerate(gaps, 1)]
+    body = [
+        _hero(
+            "gaps",
+            "Next best actions",
+            f"What is missing for {state.get('sys_name') or 'your AI systems'}, most useful first.",
+        ),
+        _score_box(
+            _compliance(state)["percent"],
+            "compliant",
+            _plural(len(gaps), "open gap") if gaps else "No open gaps",
+            "Each gap is a control without full evidence."
+            if gaps
+            else "Every control that applies has evidence.",
+            tags,
+        ),
+        *rows[:GAPS_SHOWN],
+    ]
+    if len(rows) > GAPS_SHOWN:
+        body += [
+            {
+                "type": "ActionSet",
+                "actions": [
+                    {
+                        "type": "Action.ToggleVisibility",
+                        "title": f"Show {len(rows) - GAPS_SHOWN} more",
+                        "targetElements": ["more-gaps"],
+                    }
+                ],
+            },
+            {
+                "type": "Container",
+                "id": "more-gaps",
+                "isVisible": False,
+                "items": rows[GAPS_SHOWN:],
+            },
+        ]
+    body += [
+        {
+            "type": "ActionSet",
+            "spacing": "Medium",
+            "actions": [
+                _go("📋 Work through them", 23, state, primary=True, keep_inputs=False),
+                _go("📊 Compliance report", 25, state, keep_inputs=False),
+            ],
+        },
+        _error(error),
+        _text("ⓘ Not legal advice", size="Small", isSubtle=True, separator=True, spacing="Large"),
+    ]
+    return _card(body, [])
 
 
 def _save_system(tenant_id, state, service_url=""):
@@ -2961,47 +3154,100 @@ def _task_buttons(number, code, scope, state):
 
 
 def my_tasks_card(state, error=None):
-    """Screen 23: my next tasks, ranked by how many obligations each one closes."""
+    """Screen 23 (design 21): what to do next, the tasks that help most first."""
     _with_latest_system(state)
-    tasks = _next_actions(state)[:MY_TASKS_SHOWN]
+    every = _next_actions(state)
+    tasks = every[:MY_TASKS_SHOWN]
     evidence = _evidence(state)
     recorded = {value: title for value, title, _ in EVIDENCE_STATUS}
+    report = _compliance(state)
+    if every:
+        about = (
+            f"Here {'is the one' if len(tasks) == 1 else f'are the {len(tasks)}'} to start with."
+        )
+    else:
+        about = "Every control that applies has evidence."
     body = [
-        _header(state),
-        _title(f"📋 Your next {len(tasks)} task(s)"),
+        _hero("tasks", "What to do next", "The tasks that help most come first."),
+        _score_box(
+            report["percent"],
+            "compliant",
+            _plural(len(every), "open task") if every else "No open tasks",
+            about,
+            [_plural(report["systems"], "AI system")],
+        ),
     ]
+    # Only the Undo button carries what to undo; the card's other buttons drop it.
+    undo = state.pop("undo", None)
+    if undo:
+        body.append(
+            _box(
+                _columns(
+                    [
+                        (
+                            "stretch",
+                            [_text(f"{undo['name']} marked not applicable.", size="Small")],
+                        ),
+                        (
+                            "auto",
+                            [
+                                {
+                                    "type": "ActionSet",
+                                    "actions": [
+                                        _go(
+                                            "↩️ Undo",
+                                            "undo",
+                                            {**state, "undo": undo},
+                                            keep_inputs=False,
+                                        )
+                                    ],
+                                }
+                            ],
+                        ),
+                    ]
+                ),
+                style="accent",
+                spacing="Medium",
+            )
+        )
     for number, task in enumerate(tasks, 1):
         status = evidence.get((task["code"], _evidence_for(state, task["scope"])), {}).get("status")
         so_far = f" · {recorded[status]}" if status in recorded else ""
-        body += [
-            _text(
-                f"**{number}** {task['icon']} **{task['name']}** · {task['applies']}{so_far}",
-                spacing="Large",
-                separator=True,
-            ),
-            _text(
-                f"Closes {task['closes']} obligation(s) in {', '.join(task['laws'])}",
-                size="Small",
-                isSubtle=True,
-                spacing="None",
-            ),
-            _task_buttons(number, task["code"], task["scope"], state),
-        ]
-    reset = _go("↺ Start the tasks again", "reset", state, keep_inputs=False)
-    if tasks:
         body.append(
-            _text(
-                "Ranked by how many legal obligations each one closes.",
-                size="Small",
-                isSubtle=True,
-                spacing="Large",
+            _box(
+                _text(
+                    f"**{number}** {task['icon']} **{task['name']}** · {task['applies']}{so_far}",
+                    size="Small",
+                ),
+                _hint(
+                    f"Counts towards {_plural(task['closes'], 'requirement')} in "
+                    f"{', '.join(task['laws'])}"
+                ),
+                _task_buttons(number, task["code"], task["scope"], state),
+                spacing="Small",
             )
         )
-        return _plain_card(body, [reset], error, state)
-    body[1] = _text("🎉 No open tasks.", size="Large", weight="Bolder")
-    body.append(_text("Every applicable control has evidence.", spacing="Small"))
-    report = _go("📊 Compliance report", 25, state, primary=True, keep_inputs=False)
-    return _plain_card(body, [report, reset], error, state)
+    if not every:
+        body.append(_text("🎉 No open tasks.", size="Large", weight="Bolder", spacing="Medium"))
+    body += [
+        {
+            "type": "ActionSet",
+            "spacing": "Medium",
+            "actions": [
+                _go("🎯 See all gaps", 24, state, keep_inputs=False),
+                _go("📊 Compliance report", 25, state, keep_inputs=False),
+            ],
+        },
+        _notice(state),
+        _error(error),
+    ]
+    return _card(
+        body,
+        [
+            _go("➕ Register AI system", 19, state, keep_inputs=False),
+            _go("↺ Start the tasks again", "reset", state, keep_inputs=False),
+        ],
+    )
 
 
 def _starter_items(state):
@@ -3182,6 +3428,7 @@ def _compliance(state, region=None):
                         "icon": icon,
                         "name": name,
                         "applies": applies,
+                        "system": system_id,
                         "closes": sum(closed.values()),
                     }
                 )
@@ -3200,7 +3447,9 @@ def _compliance(state, region=None):
         "by_law": [(names[law], _percent(done[law], totals[law])) for law in names],
         "open": sorted(open_actions, key=lambda action: -action["closes"]),
         "systems": len(systems),
-        "high_risk": sum(bool(PROHIBITED & set(s.get("traits") or [])) for s in systems),
+        "high_risk": sum(_system_tier(_system_state(s))[0] in HIGH_TIERS for s in systems),
+        "banned": sum(bool(_system_tier(_system_state(s))[2]) for s in systems),
+        "by_law_code": [(law, _percent(done[law], totals[law])) for law in names],
         "areas": sorted(areas, key=lambda area: area[1])[:WEAKEST_AREAS_SHOWN],
         "all_areas": areas,
         "iso": _iso_readiness(scores),
@@ -3298,49 +3547,201 @@ def _action_lines(actions, closes=True):
     )
 
 
-def compliance_report_card(state, error=None):
-    """Screen 25: compliance report for the organisation."""
-    region = state.get("report_region")
-    heading = f"Compliance report · {' '.join(_region_label(region))}" if region else ""
-    report, body = _report_top(state, heading or "Compliance report", "Compliance level")
-    iso_percent, _ = report["iso"]
-    body += [
-        _tiles(
+def _score_row(title, detail, percent, action=None):
+    """A line of the report: what, a word about it, and its score."""
+    row = _box(
+        _columns(
             [
-                (report["systems"], "AI systems"),
-                (report["high_risk"], "High risk"),
-                (len(report["by_law"]), "Laws"),
-                (len(report["open"]), "Open gaps"),
+                ("stretch", [_text(f"**{title}**", size="Small"), _hint(detail)]),
+                ("auto", [_text(f"{percent}%", weight="Bolder")]),
             ]
         ),
-        _text("By law", weight="Bolder", spacing="Large"),
-        _percent_rows(report["by_law"]),
-        _text("Top actions", weight="Bolder", spacing="Large"),
-        _text(
-            _action_lines(report["open"][:REPORT_ACTIONS_SHOWN])
-            or "🎉 No open actions. Everything is recorded.",
-            spacing="Small",
+        spacing="Small",
+    )
+    if action:
+        row["selectAction"] = action
+    return row
+
+
+def _system_score(state, system, evidence):
+    """(percent, highest tier, card state) for one saved system."""
+    system_state = {**state, **_system_state(system)}
+    every = [item for *_, items, _ in _requirements(system_state, evidence) for item in items]
+    return _score_of(every), _system_tier(system_state)[0], system_state
+
+
+def compliance_report_card(state, error=None):
+    """Screen 25 (design 23): the compliance report, by law, system and region."""
+    region = state.get("report_region")
+    report = _compliance(state, region)
+    org = state.get("org") or "Your organisation"
+    where = f"{org}, {_region_label(region)[1]}" if region else org
+    evidence = _evidence(state)
+    first = report["open"][0]["name"] if report["open"] else ""
+    body = [
+        _hero(
+            "sys-4",
+            f"Compliance report · {' '.join(_region_label(region))}"
+            if region
+            else "Compliance report",
+            f"{where} · {_long_date(timezone.localdate().isoformat())}",
         ),
-        _text("Weakest areas", weight="Bolder", spacing="Large"),
-        _percent_rows(report["areas"]),
-        _text(
-            f"🏅 **ISO/IEC 42001 {iso_percent}%** · {_readiness(iso_percent)}",
-            spacing="Large",
-            separator=True,
+        _score_box(
+            report["percent"],
+            "compliant",
+            _level(report["percent"]),
+            f"Best next step: {first}." if first else "Every control that applies has evidence.",
+            [_plural(report["banned"], "banned use")] if report["banned"] else (),
+        ),
+        _columns(
+            [
+                ("stretch", [_stat(report["systems"], "AI systems")]),
+                ("stretch", [_stat(report["high_risk"], "High risk")]),
+                ("stretch", [_stat(len(report["by_law"]), "Laws and frameworks")]),
+                ("stretch", [_stat(len(report["open"]), "Open gaps")]),
+            ],
+            spacing="Medium",
         ),
     ]
-    return _plain_card(
-        body,
-        [
+    laws = sorted(report["by_law_code"], key=lambda law: law[1])
+    if laws:
+        lines = []
+        for code, percent in laws:
+            law = regulations.BY_CODE.get(code)
+            if law:
+                lines.append(
+                    _score_row(
+                        law["name"],
+                        regulations.STATUS[law["status"]][1],
+                        percent,
+                        _go(f"📚 {law['name']}", 28, state, keep_inputs=False, slim=True, law=code),
+                    )
+                )
+            else:
+                lines.append(_score_row(regulations.ISO_NAME, "Framework", percent))
+        body += [
+            _toggle_row("By law", "Lowest score first", "by-law"),
+            {"type": "Container", "id": "by-law", "isVisible": True, "items": lines},
+        ]
+    systems = _saved(state).get("systems", [])
+    if systems and not region:
+        lines = []
+        for system in systems:
+            percent, tier, system_state = _system_score(state, system, evidence)
+            lines.append(
+                _score_row(
+                    system.get("name") or "AI system",
+                    tier,
+                    percent,
+                    _go(f"🔎 {system.get('name')}", 20, system_state, keep_inputs=False, slim=True),
+                )
+            )
+        body += [
+            _toggle_row("By AI system", _plural(len(systems), "system"), "by-system"),
+            {"type": "Container", "id": "by-system", "isVisible": False, "items": lines},
+        ]
+    regions = [r for r in _org_regions(state) if regulations.laws_for([r])]
+    if len(regions) > 1 and not region:
+        lines = []
+        for code in regions:
+            part = _compliance(state, code)
+            lines.append(
+                _score_row(
+                    _region_label(code)[1],
+                    _plural(part["systems"], "AI system"),
+                    part["percent"],
+                    _go(
+                        f"📊 {_region_label(code)[0]} report",
+                        25,
+                        state,
+                        keep_inputs=False,
+                        region=code,
+                    ),
+                )
+            )
+        body += [
+            _toggle_row("By region", "Each region scored on its own laws", "by-region"),
+            {"type": "Container", "id": "by-region", "isVisible": False, "items": lines},
+        ]
+    if report["areas"]:
+        body += [
+            _toggle_row("Weakest areas", "Where evidence is missing most", "areas"),
             {
-                **documents.open_action("📄 Open full report", state.get("tenant", ""), "report"),
-                "style": "positive",
+                "type": "Container",
+                "id": "areas",
+                "isVisible": False,
+                "items": [_score_row(area, "", percent) for area, percent in report["areas"]],
             },
-            _go("🏅 ISO 42001", 26, state, keep_inputs=False),
-        ],
-        error,
-        state,
-    )
+        ]
+    if report["open"]:
+        lines = []
+        for action in report["open"][:REPORT_ACTIONS_SHOWN]:
+            scope = "system" if action["system"] else "organisation"
+            target = {**state}
+            if action["system"]:
+                saved = next((x for x in systems if x.get("id") == action["system"]), None)
+                target = {**state, **_system_state(saved)} if saved else state
+            lines.append(
+                _box(
+                    _columns(
+                        [
+                            (
+                                "stretch",
+                                [
+                                    _text(f"{action['icon']} **{action['name']}**", size="Small"),
+                                    _hint(
+                                        f"{action['applies']} · Counts towards "
+                                        f"{_plural(action['closes'], 'requirement')}"
+                                    ),
+                                ],
+                            ),
+                            (
+                                "auto",
+                                [
+                                    {
+                                        "type": "ActionSet",
+                                        "actions": [
+                                            _go(
+                                                "Add evidence",
+                                                21,
+                                                target,
+                                                keep_inputs=False,
+                                                slim=True,
+                                                control=action["code"],
+                                                scope=scope,
+                                            )
+                                        ],
+                                    }
+                                ],
+                            ),
+                        ]
+                    ),
+                    spacing="Small",
+                )
+            )
+        body += [
+            _toggle_row("Top actions", "What to do first", "top-actions"),
+            {"type": "Container", "id": "top-actions", "isVisible": False, "items": lines},
+        ]
+    body += [
+        {
+            "type": "ActionSet",
+            "spacing": "Medium",
+            "actions": [
+                {
+                    **documents.open_action(
+                        "📄 Open full report", state.get("tenant", ""), "report"
+                    ),
+                    "style": "positive",
+                },
+                _go("🏅 ISO 42001 readiness", 26, state, keep_inputs=False),
+            ],
+        },
+        _notice(state),
+        _error(error),
+        _text("ⓘ Not legal advice", size="Small", isSubtle=True, separator=True, spacing="Large"),
+    ]
+    return _card(body, [])
 
 
 def _iso_next(scores):
@@ -3367,95 +3768,131 @@ def _iso_next(scores):
     return [(code, refs[code], len(laws.get(code, []))) for code in ranked[:ISO_NEXT_SHOWN]]
 
 
+ISO_STAGES = [
+    "Getting started",
+    "Building the management system",
+    "Ready for stage 1 audit",
+    "Ready for stage 2 audit",
+]
+
+
+def _iso_stage(percent):
+    return ISO_STAGES[0 if percent < 25 else 1 if percent < 60 else 2 if percent < 85 else 3]
+
+
 def iso_readiness_card(state, error=None):
-    """Screen 26: ISO/IEC 42001 certification readiness."""
+    """Screen 26 (design 24): are you ready for ISO/IEC 42001 certification?"""
     _with_latest_system(state)
     scores = _control_scores(_evidence(state))
     percent, items = _iso_readiness(scores)
-    clauses = [
-        (f"{ref.removeprefix('Cl. ')}. {title}", p) for ref, title, p in items if "Cl." in ref
-    ]
-    annex = [(f"{ref} {title}", p) for ref, title, p in items if ref.startswith("A.")]
-    actions = _iso_next(scores)
-    lines = []
-    for number, (code, refs, laws) in enumerate(actions, 1):
+    stage = _iso_stage(percent)
+    reached = ISO_STAGES.index(stage)
+    met = sum(p >= 100 for *_, p in items)
+    clauses = [(ref, title, p) for ref, title, p in items if "Cl." in ref]
+    annex = [(ref, title, p) for ref, title, p in items if ref.startswith("A.")]
+    clause_score = round(sum(p for *_, p in clauses) / len(clauses)) if clauses else 0
+    do_next = []
+    for code, refs, laws in _iso_next(scores):
         icon, name = regulations.CONTROL[code]
-        also = f" · also closes duties in {laws} law{'s' if laws != 1 else ''}" if laws else ""
-        lines.append(f"**{number}** {icon} **{name}**\n\nISO {', '.join(refs)}{also}")
-    scope = dict(regulations.ACTIONS)
-    body = [
-        _header(state, "ISO/IEC 42001 readiness"),
-        _text(
-            f"{state.get('org') or 'Your organisation'} · {timezone.localdate():%d %b %Y}",
-            size="Small",
-            isSubtle=True,
-            horizontalAlignment="Right",
-            spacing="Small",
-        ),
-        {
-            "type": "ColumnSet",
-            "spacing": "Medium",
-            "columns": [
-                {
-                    "type": "Column",
-                    "width": "auto",
-                    "items": [
-                        _text(f"{percent}%", size="ExtraLarge", weight="Bolder", color="Accent"),
-                        _text("ready", size="Small", isSubtle=True, spacing="None"),
-                    ],
-                },
-                {
-                    "type": "Column",
-                    "width": "stretch",
-                    "verticalContentAlignment": "Center",
-                    "items": [
-                        _text("ISO/IEC 42001 certification readiness", weight="Bolder"),
-                        _text(_readiness(percent), spacing="Small"),
-                    ],
-                },
-            ],
-        },
-        _text(
-            "Every law you track maps to ISO/IEC 42001, so evidence for regulators counts "
-            "towards certification too.",
-            isSubtle=True,
-            spacing="Medium",
-        ),
-        _text("Management system · clauses 4–10", weight="Bolder", spacing="Large"),
-        _percent_rows(clauses),
-        _text("Annex A controls", weight="Bolder", spacing="Large"),
-        _percent_rows(annex),
-        _text("Do next for certification", weight="Bolder", spacing="Large"),
-        _text("\n\n".join(lines) or "🎉 Every control has evidence.", spacing="Small"),
-        _text(
-            "Estimate from your evidence · Certification is granted by an accredited body",
-            size="Small",
-            isSubtle=True,
-            spacing="Medium",
-        ),
-    ]
-    buttons = [
-        {
-            **documents.open_action(
-                "📄 Statement of Applicability", state.get("tenant", ""), "soa"
-            ),
-            "style": "positive",
-        }
-    ]
-    for code, *_ in actions[:2]:
-        icon, name = regulations.CONTROL[code]
-        system_wide = scope.get(code) == "system" and state.get("sys_id")
-        buttons.append(
-            _go(
-                f"🧾 {name}",
-                21,
-                state,
-                keep_inputs=False,
-                control=code,
-                scope="system" if system_wide else "organisation",
+        also = f" · Also used by {_plural(laws, 'law')}" if laws else ""
+        do_next.append(
+            _box(
+                _columns(
+                    [
+                        (
+                            "stretch",
+                            [
+                                _text(f"{icon} **{name}**", size="Small"),
+                                _hint(f"ISO {', '.join(refs[:3])}{also}"),
+                            ],
+                        ),
+                        (
+                            "auto",
+                            [
+                                {
+                                    "type": "ActionSet",
+                                    "actions": [
+                                        _go(
+                                            "Add evidence",
+                                            21,
+                                            state,
+                                            keep_inputs=False,
+                                            slim=True,
+                                            control=code,
+                                            scope="organisation",
+                                        )
+                                    ],
+                                }
+                            ],
+                        ),
+                    ]
+                ),
+                spacing="Small",
             )
         )
-    return _plain_card(body, buttons, error, state)
+    body = [
+        _hero(
+            "iso",
+            "Are you ready for certification?",
+            "Evidence you record for any law counts here too.",
+        ),
+        _score_box(
+            percent,
+            "ready",
+            stage,
+            f"{met} of {len(items)} clauses and controls have full evidence.",
+        ),
+        _text(
+            "  →  ".join(
+                f"{'●' if index <= reached else '○'} {name}"
+                for index, name in enumerate(ISO_STAGES)
+            ),
+            size="Small",
+            spacing="Small",
+        ),
+    ]
+    if do_next:
+        body += [
+            _toggle_row("Do next", "What moves you closest to certification", "iso-next"),
+            {"type": "Container", "id": "iso-next", "isVisible": True, "items": do_next},
+        ]
+    body += [
+        _toggle_row("Management system", f"Clauses 4 to 10 · {clause_score}% ready", "iso-clauses"),
+        {
+            "type": "Container",
+            "id": "iso-clauses",
+            "isVisible": not do_next,
+            "items": [
+                _score_row(f"{ref.removeprefix('Cl. ')} {title}", "", p)
+                for ref, title, p in clauses
+            ],
+        },
+        _toggle_row("Annex A controls", "A.2 to A.10", "iso-annex"),
+        {
+            "type": "Container",
+            "id": "iso-annex",
+            "isVisible": False,
+            "items": [_score_row(f"{ref} {title}", "", p) for ref, title, p in annex],
+        },
+        {
+            "type": "ActionSet",
+            "spacing": "Medium",
+            "actions": [
+                {
+                    **documents.open_action(
+                        "📄 Statement of Applicability", state.get("tenant", ""), "soa"
+                    ),
+                    "style": "positive",
+                },
+                _go("📊 Compliance report", 25, state, keep_inputs=False),
+            ],
+        },
+        _hint("This is an estimate from your evidence. Only an accredited body can certify you."),
+        _notice(state),
+        _error(error),
+        _text("ⓘ Not legal advice", size="Small", isSubtle=True, separator=True, spacing="Large"),
+    ]
+    return _card(body, [])
 
 
 def _upcoming(state, days):
@@ -4106,6 +4543,7 @@ CHOICE_INPUTS = {
     "section": set(policy.SECTION_IDS),
 }
 TEXT_INPUTS = {
+    "find": 100,
     "email": 200,
     "org": 60,
     "sector_other": 60,
@@ -4171,6 +4609,7 @@ FORMS = {
     "alerts": 12,
     "system": 19,
     "evidence": 21,
+    "library": 28,
     "finish": 13,
     "checklist": 14,
     "section": 36,
@@ -4195,6 +4634,7 @@ FORM_INPUTS = {
     ),
     "people": ("compliance", "owners", "viewers"),
     "system": ("sys_purpose", "sys_regions", "sys_decisions", "sys_traits", "sys_banned"),
+    "library": ("find",),
     "evidence": ("ev_link", "ev_note"),
 }
 
@@ -4392,6 +4832,34 @@ def _signed_in_email(activity, state):
     return email, "teams" if email else ""
 
 
+def _rehydrate(state):
+    """Fill a slim button's state back in from what the organisation saved."""
+    saved = _saved(state)
+    for answers in (saved.get("setup") or {}, saved.get("signup") or {}):
+        for key, value in answers.items():
+            if value is not None:
+                state.setdefault(key, value)
+    team = saved.get("team_setup") or {}
+    for key, *_ in PEOPLE_GROUPS:
+        state.setdefault(key, [p["aad"] for p in team.get(key, []) if p.get("aad")])
+    for key in ("default_role", "reminders", "digest", "privacy", "welcome"):
+        if key in team:
+            state.setdefault(key, team[key])
+    if saved.get("pro_trial"):
+        state.setdefault("trial_ends", saved["pro_trial"].get("ends_on"))
+    system = next(
+        (
+            x
+            for x in saved.get("systems", [])
+            if state.get("sys_id") and x.get("id") == state["sys_id"]
+        ),
+        None,
+    )
+    if system:
+        state.update(_system_state(system))
+    return state
+
+
 def handle_submit(activity):
     """The card that replaces the one whose Action.Submit button was pressed."""
     data = activity.get("value") or {}
@@ -4412,12 +4880,16 @@ def handle_action(activity):
     state.setdefault("aad", sender.get("aadObjectId", ""))
     tenant_id = ((activity.get("channelData") or {}).get("tenant") or {}).get("id", "")
     state["tenant"] = tenant_id  # people pickers look up this organisation's team
+    if state.pop("slim", None):
+        _rehydrate(state)
 
     state.pop("agree", None)  # terms must be accepted on each screen that asks for them
     data = {**{key: "" for key in FORM_INPUTS.get(data.get("form"), ())}, **data}
     _merge_inputs(state, data)
     if data.get("law") in regulations.BY_CODE:  # a law button in the regulation library
         state["law"] = data["law"]
+    if data.get("open_law"):  # a law's row on the assessment (screen 20)
+        state["open_law"] = str(data["open_law"])[:40]
     if data.get("control") in regulations.CONTROL:  # a task's buttons (screens 23, 27)
         state["ev_control"] = data["control"]
     if data.get("scope") in SCOPES:
@@ -4458,11 +4930,25 @@ def handle_action(activity):
         _arrive(state, 10)
         card = trial_started_card(state)
     elif target == "na":  # "Not applicable" on a task (screens 23, 27): record it
-        state["ev_status"] = "na"
-        state["ev_link"] = state["ev_note"] = ""
-        if state.get("ev_control") in regulations.CONTROL:
+        from_tasks = state.get("at") == 23
+        code = state.get("ev_control")
+        if code in regulations.CONTROL:
+            key = (code, _evidence_for(state, state.get("ev_scope")))
+            before = _evidence(state).get(key)
+            state["ev_status"] = "na"
+            state["ev_link"] = state["ev_note"] = ""
             _save_evidence(tenant_id, state)
-        card = SCREENS[_arrive(state, 35)](state)
+            if from_tasks:
+                state["undo"] = {
+                    "control": key[0],
+                    "system": key[1],
+                    "name": regulations.CONTROL[code][1],
+                    "before": before,
+                }
+        card = SCREENS[_arrive(state, 23 if from_tasks else 35)](state)
+    elif target == "undo":  # "Undo" on My tasks: put back what was recorded before
+        _undo_not_applicable(tenant_id, state)
+        card = SCREENS[_arrive(state, 23)](state)
     elif target == "approve":  # "Mark the policy as approved" on screen 34
         _with_defaults(state)
         _save(
@@ -4550,6 +5036,24 @@ def handle_action(activity):
             card = SCREENS[target](state)
     card = _with_back(card, state)
     return {"statusCode": 200, "type": "application/vnd.microsoft.card.adaptive", "value": card}
+
+
+def _undo_not_applicable(tenant_id, state):
+    undo = state.pop("undo", None)
+    workspace = TeamsWorkspace.objects.filter(tenant_id=tenant_id).first()
+    if not (undo and workspace):
+        return
+    key = (undo["control"], undo["system"])
+    kept = [
+        r
+        for r in workspace.onboarding.get("evidence", [])
+        if (r.get("control"), r.get("system", "")) != key
+    ]
+    if undo.get("before"):
+        kept.append(undo["before"])
+    _save(tenant_id, state, evidence=kept)
+    _track(tenant_id, state, evidence_count=len(kept))
+    state["notice"] = f"↩️ {undo['name']} is back in your tasks."
 
 
 def _clear_not_applicable(tenant_id):
@@ -4707,6 +5211,12 @@ def _track_progress(tenant_id, state, came_from, target, source):
         )
     elif target == 9:
         _track(tenant_id, state, compare_viewed_at=timezone.now())
+    elif target == 25:
+        _track(tenant_id, state, report_viewed_at=timezone.now())
+    elif target == 26:
+        _track(tenant_id, state, iso_viewed_at=timezone.now())
+    elif source == 28:
+        _track(tenant_id, state, library_searched_at=timezone.now())
     if source == 11:
         _save_team_part(tenant_id, state, PEOPLE_FIELDS)
         _track(tenant_id, state, 11, people_saved_at=timezone.now())
