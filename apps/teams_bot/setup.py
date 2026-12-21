@@ -31,7 +31,7 @@ import requests
 from django.conf import settings
 from django.db import IntegrityError
 
-from .install import CHANNELS, DASHBOARD_NAMES, RSC_PERMISSIONS
+from .install import CHANNELS, DASHBOARD_NAMES, OLD_TEAM_NAMES, RSC_PERMISSIONS, TEAM_NAME
 from .models import TeamsWorkspace
 
 logger = logging.getLogger(__name__)
@@ -44,9 +44,8 @@ SCOPES = ["Team.Create", "Team.ReadBasic.All", "Channel.ReadBasic.All", "AppCata
 # the token anyway and install_app() succeeds; elsewhere the install is refused
 # and the app is added to the team from Teams instead.
 INSTALL_ATTEMPTS = 4
-TEAM_NAME = "iso42001ready"
-# The team's name before the iso42001ready rename: an organisation that has it keeps it.
-TEAM_NAMES = [TEAM_NAME, "GAIC.now"]
+# An organisation whose team still has its old name keeps it (the bot renames it).
+TEAM_NAMES = [TEAM_NAME, *OLD_TEAM_NAMES]
 TEAM_DESCRIPTION = "iso42001ready: AI governance and compliance updates for your organization."
 TIMEOUT = 10
 # Total wait for a new team to become readable: POLL_ATTEMPTS * POLL_INTERVAL seconds.

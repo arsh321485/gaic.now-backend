@@ -23,6 +23,9 @@ DASHBOARD_CHANNEL = "ISO42001 Dashboard"
 # one keeps using it instead of getting a second dashboard.
 OLD_DASHBOARD_CHANNELS = ["GAIC Dashboard"]
 DASHBOARD_NAMES = [DASHBOARD_CHANNEL, *OLD_DASHBOARD_CHANNELS]
+TEAM_NAME = "iso42001ready"
+# The team's name before the rename. Teams with an old name are renamed once.
+OLD_TEAM_NAMES = ["GAIC.now"]
 CHANNELS = [
     (DASHBOARD_CHANNEL, "iso42001ready dashboard for your AI compliance status."),
 ]
@@ -30,8 +33,8 @@ CHANNELS = [
 # app is added to a team; no admin.
 RSC_PERMISSIONS = [
     "Channel.Create.Group",  # create the ISO42001 Dashboard channel
-    "ChannelSettings.Read.Group",  # list channels, find ISO42001 Dashboard
-    "TeamSettings.Read.Group",  # team name
+    "ChannelSettings.ReadWrite.Group",  # find ISO42001 Dashboard; rename the old one
+    "TeamSettings.ReadWrite.Group",  # team name; rename a team still called GAIC.now
     "TeamMember.Read.Group",  # pick compliance team members (later)
 ]
 
@@ -45,8 +48,9 @@ def _team(activity):
 
 
 def bot_added(activity):
+    """The app was added to a team, or updated there (e.g. a new version's permissions)."""
     if activity.get("type") == "installationUpdate":
-        return activity.get("action") == "add"
+        return activity.get("action") in ("add", "add-upgrade")
     bot_id = (activity.get("recipient") or {}).get("id")
     return any(m.get("id") == bot_id for m in activity.get("membersAdded") or [])
 
@@ -105,6 +109,35 @@ def ensure_channels(tenant_id, group_id):
     return channels, created
 
 
+def rename_old_names(tenant_id, group_id, team_name, channels):
+    """
+    Give a team set up before the iso42001ready rename the new names: the team
+    "GAIC.now" and the channel "GAIC Dashboard". A name someone chose is left alone,
+    and so is an old channel when the team already has ISO42001 Dashboard. Returns
+    the team's name.
+    """
+    old = next((channels[n.lower()] for n in OLD_DASHBOARD_CHANNELS if n.lower() in channels), None)
+    if old and DASHBOARD_CHANNEL.lower() not in channels:
+        resp = bot_api.graph(
+            "PATCH",
+            f"/teams/{group_id}/channels/{old['id']}",
+            tenant_id,
+            json={"displayName": DASHBOARD_CHANNEL},
+        )
+        if resp.status_code in (200, 204):
+            channels[DASHBOARD_CHANNEL.lower()] = {**old, "displayName": DASHBOARD_CHANNEL}
+        else:
+            logger.warning("Renaming the dashboard of %s failed: %s", group_id, resp.status_code)
+    if team_name.strip().lower() in {n.lower() for n in OLD_TEAM_NAMES}:
+        resp = bot_api.graph(
+            "PATCH", f"/teams/{group_id}", tenant_id, json={"displayName": TEAM_NAME}
+        )
+        if resp.status_code in (200, 204):
+            return TEAM_NAME
+        logger.warning("Renaming team %s failed: %s", group_id, resp.status_code)
+    return team_name
+
+
 def handle_install(activity):
     tenant_id, team = _tenant_id(activity), _team(activity)
     group_id = team.get("aadGroupId")
@@ -125,6 +158,13 @@ def handle_install(activity):
 
     try:
         channels, _ = ensure_channels(tenant_id, group_id)
+        try:
+            workspace.team_name = rename_old_names(
+                tenant_id, group_id, workspace.team_name, channels
+            )
+        except Exception:
+            # Renaming is a nicety: a failure never stops the setup.
+            logger.exception("Renaming the old names of team %s failed", group_id)
         dashboard = dashboard_of(channels)
         workspace.bot_installed = True
         if dashboard:

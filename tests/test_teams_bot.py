@@ -42,14 +42,21 @@ def channel(name):
 class FakeGraph:
     """App-only Graph for one team: lists `existing` channels, creates the rest."""
 
-    def __init__(self, existing=("General",), create_status=201, list_status=200):
+    def __init__(
+        self, existing=("General",), create_status=201, list_status=200, rename_status=204
+    ):
         self.existing = list(existing)
         self.create_status = create_status
         self.list_status = list_status
+        self.rename_status = rename_status
         self.created = []
+        self.renamed = []
 
     def __call__(self, method, path, tenant_id, **kwargs):
-        assert tenant_id == TENANT and path.startswith(f"/teams/{GROUP}/channels")
+        assert tenant_id == TENANT and path.startswith(f"/teams/{GROUP}")
+        if method == "PATCH":
+            self.renamed.append((path, kwargs["json"]["displayName"]))
+            return FakeResponse(self.rename_status)
         if method == "GET":
             return FakeResponse(self.list_status, {"value": [channel(n) for n in self.existing]})
         name = kwargs["json"]["displayName"]
@@ -59,7 +66,7 @@ class FakeGraph:
         return FakeResponse(201, channel(name))
 
 
-def install_activity(kind="conversationUpdate"):
+def install_activity(kind="conversationUpdate", team_name="iso42001ready"):
     activity = {
         "type": kind,
         "serviceUrl": SERVICE,
@@ -68,7 +75,7 @@ def install_activity(kind="conversationUpdate"):
         "conversation": {"id": "19:general@thread.tacv2"},
         "channelData": {
             "tenant": {"id": TENANT},
-            "team": {"id": "19:general@thread.tacv2", "aadGroupId": GROUP, "name": "iso42001ready"},
+            "team": {"id": "19:general@thread.tacv2", "aadGroupId": GROUP, "name": team_name},
         },
     }
     if kind == "installationUpdate":
@@ -173,14 +180,51 @@ def test_existing_dashboard_is_reused_and_other_channels_left_alone(trusted, con
     connector.post.assert_called_once()
 
 
-def test_dashboard_named_before_the_rename_is_used(trusted, connector, db):
-    """A team that has "GAIC Dashboard" gets no second dashboard; the welcome goes there."""
+def test_dashboard_named_before_the_rename_is_used_and_renamed(trusted, connector, db):
+    """A team that has "GAIC Dashboard" gets no second dashboard: that one is renamed."""
     graph = FakeGraph(existing=["General", "GAIC Dashboard"])
     run_install(graph)
     assert graph.created == []
+    assert graph.renamed == [
+        (f"/teams/{GROUP}/channels/19:GAIC Dashboard@thread.tacv2", "ISO42001 Dashboard")
+    ]
     ws = TeamsWorkspace.objects.get(tenant_id=TENANT)
-    assert ws.dashboard_channel_id == "19:GAIC Dashboard@thread.tacv2"
+    assert ws.dashboard_channel_id == "19:GAIC Dashboard@thread.tacv2"  # same channel
     connector.post.assert_called_once()
+
+
+def test_team_with_the_old_name_is_renamed(trusted, connector, db):
+    graph = FakeGraph(existing=["General", "ISO42001 Dashboard"])
+    run_install(graph, install_activity(team_name="GAIC.now"))
+    assert graph.renamed == [(f"/teams/{GROUP}", "iso42001ready")]
+    assert TeamsWorkspace.objects.get(tenant_id=TENANT).team_name == "iso42001ready"
+
+
+def test_names_someone_chose_are_left_alone(trusted, connector, db):
+    graph = FakeGraph(existing=["General", "GAIC Dashboard", "ISO42001 Dashboard"])
+    run_install(graph, install_activity(team_name="Compliance HQ"))
+    assert graph.renamed == []  # the old channel stays: the team has the new one already
+    assert TeamsWorkspace.objects.get(tenant_id=TENANT).team_name == "Compliance HQ"
+
+
+def test_a_refused_rename_does_not_stop_the_setup(trusted, connector, db):
+    graph = FakeGraph(existing=["General", "GAIC Dashboard"], rename_status=403)
+    run_install(graph, install_activity(team_name="GAIC.now"))
+    ws = TeamsWorkspace.objects.get(tenant_id=TENANT)
+    assert ws.status == "ready" and ws.team_name == "GAIC.now"
+    assert ws.dashboard_channel_id == "19:GAIC Dashboard@thread.tacv2"
+
+
+def test_updating_the_app_renames_without_a_second_welcome(trusted, connector, db):
+    TeamsWorkspace.objects.create(
+        tenant_id=TENANT, team_id=GROUP, status="ready", bot_installed=True
+    )
+    upgrade = install_activity("installationUpdate", team_name="GAIC.now")
+    upgrade["action"] = "add-upgrade"
+    graph = FakeGraph(existing=["General", "GAIC Dashboard"])
+    run_install(graph, upgrade)
+    assert len(graph.renamed) == 2
+    connector.post.assert_not_called()
 
 
 def test_install_without_installer_account_still_works(trusted, connector, db):
