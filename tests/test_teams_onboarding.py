@@ -168,7 +168,7 @@ def test_screen_one_explains_permissions_with_dashboard_only():
 def test_screen_one_follows_the_welcome_card_design(client):
     card = onboarding.first_card()
     hero = card["body"][0]
-    assert hero["backgroundImage"]["url"].endswith("/api/v1/teams/art/hero.png")
+    assert hero["backgroundImage"]["url"].split("?v=")[0].endswith("/api/v1/teams/art/hero.png")
     assert "Privacy first · ISO/IEC 42001 aligned" in texts(card)
     pictures = re.findall(r"/api/v1/teams/art/([\w-]+)\.png", texts(card))
     assert pictures == [

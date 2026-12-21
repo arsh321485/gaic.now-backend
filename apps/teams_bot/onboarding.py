@@ -18,11 +18,13 @@ Writing the actual policy document from these answers is not built yet; the
 answers are stored so it can.
 """
 
+import hashlib
 import json
 import logging
 import threading
 import uuid
 from datetime import date, timedelta
+from pathlib import Path
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -231,9 +233,21 @@ def _agree_input(text):
 # --- the five screens -------------------------------------------------------------------
 
 
+CARD_ART = Path(__file__).resolve().parent / "card_art"
+_art_versions = {}
+
+
 def _art(name):
-    """A picture from card_art/ (drawn from the design screens), served by views.card_art."""
-    return f"{settings.BACKEND_URL}/api/v1/teams/art/{name}.png"
+    """
+    A picture from card_art/ (drawn from the design screens), served by views.card_art.
+    The URL carries a fingerprint of the file: Teams keeps pictures by URL, so a changed
+    picture needs a new URL to be shown.
+    """
+    if name not in _art_versions:
+        path = CARD_ART / f"{name}.png"
+        data = path.read_bytes() if path.is_file() else b""
+        _art_versions[name] = hashlib.sha256(data).hexdigest()[:10]
+    return f"{settings.BACKEND_URL}/api/v1/teams/art/{name}.png?v={_art_versions[name]}"
 
 
 def _image(name, width, alt="", **extra):
@@ -6140,8 +6154,6 @@ def part_of_pro_card(state, error=None):
 
 
 def _fingerprint(law):
-    import hashlib
-
     return hashlib.sha256(json.dumps(law, sort_keys=True, default=str).encode()).hexdigest()
 
 
