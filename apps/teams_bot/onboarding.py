@@ -377,7 +377,7 @@ def _box(*items, style="emphasis", **extra):
     }
 
 
-def _field(label, number=None):
+def _form_label(label, number=None):
     """A form label; numbered fields get the design's purple number."""
     text = _text(label, weight="Bolder")
     if not number:
@@ -402,11 +402,11 @@ def regions_plan_card(state, error=None):
                 "gaic.now tracks the laws for every region you pick. You can change this later.",
                 _hero_note(PRIVACY_NOTE),
             ),
-            _field("🌐 Regions"),
+            _form_label("🌐 Regions"),
             _regions_input(state),
-            _field("Plan"),
+            _form_label("Plan"),
             _box(_plan_input(state), spacing="Small"),
-            _field("✉️ Work email (optional, for your setup receipt)"),
+            _form_label("✉️ Work email (optional, for your setup receipt)"),
             {
                 "type": "Input.Text",
                 "id": "email",
@@ -440,9 +440,9 @@ def signup_card(state, error=None):
                 _hero_note(PRIVACY_NOTE),
             ),
             # The chat app is Microsoft Teams here, and the regions come from screen 2.
-            _field("Pick a plan", 1),
+            _form_label("Pick a plan", 1),
             _box(_plan_input(state, detailed=True), spacing="Small"),
-            _field("Organisation name (required)", 2),
+            _form_label("Organisation name (required)", 2),
             {
                 "type": "Input.Text",
                 "id": "org",

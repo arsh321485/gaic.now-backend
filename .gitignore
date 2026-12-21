@@ -27,6 +27,9 @@ db.sqlite3
 *.log
 logs/
 
+# Design files and QA sheets (kept locally, not in the repo)
+files/
+
 # Archives / dumps
 *.zip
 *.stackdump
