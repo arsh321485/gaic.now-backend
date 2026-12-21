@@ -1,3 +1,4 @@
+import hmac
 import json
 import logging
 import threading
@@ -119,6 +120,20 @@ def teams_app(request):
             "install_url": f"https://teams.microsoft.com/l/app/{settings.TEAMS_APP_ID}",
         }
     )
+
+
+@csrf_exempt
+@require_POST
+def cron_daily(request):
+    """
+    The daily job (GitHub Actions, once a day): post the deadline reminders and weekly
+    digests due today. Needs the CRON_TOKEN secret in the X-Cron-Token header.
+    """
+    token = settings.CRON_TOKEN
+    given = request.headers.get("X-Cron-Token", "")
+    if not token or not hmac.compare_digest(given.encode(), token.encode()):
+        return HttpResponse(status=403)
+    return JsonResponse(onboarding.run_daily())
 
 
 CARD_ART = Path(__file__).resolve().parent / "card_art"

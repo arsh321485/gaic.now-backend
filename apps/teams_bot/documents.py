@@ -21,7 +21,7 @@ from .models import TeamsWorkspace
 
 SALT = "gaic.now.teams.documents"
 LINK_DAYS = 30
-KINDS = ("policy", "policy-docx", "report", "soa")
+KINDS = ("policy", "policy-docx", "report", "soa", "register", "deadlines")
 
 
 def url_for(tenant_id, kind):
@@ -308,6 +308,108 @@ def soa_html(tenant_id):
 # --- the view ---------------------------------------------------------------------------
 
 
+# --- files: the AI system register (CSV) and the deadlines (calendar) ------------------
+
+
+def _csv_cell(value):
+    """A CSV cell; a leading = + - @ would run as a formula in Excel, so it is quoted."""
+    text = str(value if value is not None else "")
+    if text[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        text = "'" + text
+    return '"' + text.replace('"', '""') + '"'
+
+
+def register_csv(tenant_id):
+    from . import onboarding
+
+    state = onboarding._rehydrate({"tenant": tenant_id})
+    roles = {"deployer": "User", "provider": "Builder", "both": "Builder and user"}
+    places = dict(onboarding.SYSTEM_REGIONS)
+    table = [
+        [
+            "System",
+            "What it does",
+            "Owner",
+            "Role",
+            "Used in",
+            "Risk tier",
+            "Compliant %",
+            "Laws and frameworks",
+            "Review",
+        ]
+    ]
+    for system, percent, tier, review, _ in onboarding._register_rows(state):
+        laws = regulations.laws_for(system.get("regions") or [])
+        table.append(
+            [
+                system.get("name"),
+                system.get("purpose"),
+                system.get("owner_name"),
+                roles.get(system.get("role"), ""),
+                "; ".join(places.get(r, r).split(" ", 1)[-1] for r in system.get("regions") or []),
+                tier,
+                percent,
+                "; ".join([*(law["name"] for law in laws), regulations.ISO_NAME]),
+                onboarding.REVIEW_WORDS.get(review, ""),
+            ]
+        )
+    return "\ufeff" + "\r\n".join(",".join(_csv_cell(c) for c in row) for row in table) + "\r\n"
+
+
+def _ics_text(value):
+    return value.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
+
+
+def _ics_fold(line):
+    """Calendar lines longer than 75 characters continue on the next line, indented."""
+    parts = [line[:73]]
+    rest = line[73:]
+    while rest:
+        parts.append(" " + rest[:72])
+        rest = rest[72:]
+    return "\r\n".join(parts)
+
+
+def deadlines_ics(tenant_id):
+    from datetime import date, timedelta
+
+    from . import onboarding
+
+    state = onboarding._rehydrate({"tenant": tenant_id})
+    reminders = state.get("reminders") or []
+    stamp = timezone.now().strftime("%Y%m%dT%H%M%SZ")
+    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//iso42001ready//Deadlines//EN"]
+    for day, law, what in onboarding._dates_ahead(state):
+        start = date.fromisoformat(day)
+        lines += [
+            "BEGIN:VEVENT",
+            f"UID:{law['code']}-{day}@iso42001ready",
+            f"DTSTAMP:{stamp}",
+            f"DTSTART;VALUE=DATE:{start:%Y%m%d}",
+            f"DTEND;VALUE=DATE:{start + timedelta(days=1):%Y%m%d}",
+            f"SUMMARY:{_ics_text(law['name'] + ': ' + what)}",
+        ]
+        for days in reminders:
+            lines += [
+                "BEGIN:VALARM",
+                "ACTION:DISPLAY",
+                f"DESCRIPTION:{_ics_text(law['name'])}",
+                f"TRIGGER:-P{int(days)}D",
+                "END:VALARM",
+            ]
+        lines.append("END:VEVENT")
+    lines.append("END:VCALENDAR")
+    return "\r\n".join(_ics_fold(line) for line in lines) + "\r\n"
+
+
+FILES = {
+    "register": (register_csv, "text/csv; charset=utf-8", "ai-system-register.csv"),
+    "deadlines": (deadlines_ics, "text/calendar; charset=utf-8", "iso42001ready-deadlines.ics"),
+}
+# When each file was last downloaded, on the organisation's TeamsSignup.
+DOWNLOADED = {"register": "register_downloaded_at", "deadlines": "calendar_downloaded_at"}
+
+
 @require_GET
 def document(request, token):
     try:
@@ -321,7 +423,14 @@ def document(request, token):
     tenant_id, kind = claim.get("t", ""), claim.get("k")
     if kind not in KINDS or not TeamsWorkspace.objects.filter(tenant_id=tenant_id).exists():
         return HttpResponse("Not found.", status=404)
-    if kind == "policy-docx":
+    if kind in FILES:
+        make, content_type, filename = FILES[kind]
+        response = HttpResponse(make(tenant_id), content_type=content_type)
+        response["Content-Disposition"] = f'attachment; filename="{filename}"'
+        from . import onboarding
+
+        onboarding._track(tenant_id, onboarding.JOB, **{DOWNLOADED[kind]: timezone.now()})
+    elif kind == "policy-docx":
         response = HttpResponse(
             policy_docx(tenant_id),
             content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",

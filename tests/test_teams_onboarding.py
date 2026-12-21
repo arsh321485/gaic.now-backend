@@ -201,7 +201,8 @@ def test_full_flow_one_to_five_and_saves_answers(db):
 
     four = screen_four()
     assert title(four) == "iso42001ready is asking to join Northwind Group"
-    assert TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding == {}  # nothing saved yet
+    # Nothing of the sign-up is saved yet (only where Teams is, for the daily job).
+    assert set(TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding) == {"service_url"}
 
     five = press(four, "Accept ✓")
     assert title(five) == "iso42001ready is installed"
@@ -763,19 +764,33 @@ def test_unknown_law_code_is_ignored(db):
 
 
 def test_no_deadlines_in_the_next_year(db):
-    card = press(onboarding.alerts_welcome_card(library_state()), "⏰ Upcoming deadlines")
-    assert "📭 No dated milestones in the next 365 days for your systems." in texts(card)
+    card = press(onboarding.alerts_welcome_card(library_state(["in"])), "⏰ Upcoming deadlines")
+    assert title(card) == "Key legal dates"
+    assert "Nothing in the next 12 months for your regions." in texts(card)
+    assert "No dates in the next 12 months" in texts(card)
+    assert "📅 Add to my calendar" not in body_buttons(card)
 
 
-def test_upcoming_deadlines_are_listed_in_date_order():
+def test_upcoming_deadlines_are_listed_in_date_order(db):
     from datetime import date
 
+    TeamsWorkspace.objects.create(
+        tenant_id=TENANT, status="ready", onboarding={"setup": library_state()}
+    )
     with patch("apps.teams_bot.onboarding.timezone.localdate", return_value=date(2025, 6, 1)):
-        card = onboarding.deadlines_card(library_state())
-    body = texts(card)
-    assert "Upcoming deadlines" in body
-    assert body.index("2025-09-01") < body.index("2026-01-01")
-    assert "2023-08-15" not in body  # already past
+        card = onboarding.deadlines_card({**library_state(), "tenant": TENANT})
+        body = texts(card)
+        assert "dates in the next 12 months for your regions." in body
+        assert body.index('"Sep 2025"') < body.index('"Jan 2026"')
+        assert "in 92 days" in body
+        assert "Already passed" in body and "15 August 2023" in body  # in its fold
+        assert "Reminders are posted on the days you choose in Alerts." in body
+        assert body_buttons(card)[-2:] == ["📅 Add to my calendar", "📋 See what to do"]
+        reminder = press(card, "⏰ China AI rules")
+    assert title(reminder) == "China AI rules: 92 days to go"
+    assert "1 September 2025" in texts(reminder)
+    assert "NO AI SYSTEM REGISTERED UNDER THIS LAW YET" in texts(reminder)
+    assert buttons(reminder) == ["📚 About this law"]
 
 
 # --- AI systems (screens 19, 20, 24) ----------------------------------------------------
@@ -1259,12 +1274,12 @@ def test_weekly_digest_message_posts_the_digest(team):
         Client().post(URL, json.dumps(activity), content_type="application/json")
     card = reply.call_args.args[2]["attachments"][0]["content"]
     body = texts(card)
-    assert "Weekly AI governance digest" in body and "Northwind Group" in body
-    assert "Your week in AI governance" in body and "🔴 At risk" in body
+    assert title(card) == "Your week in AI compliance" and "Northwind Group · week of" in body
+    assert "🔴 At risk" in body and "Weekly digest" in body
     assert "Due in 30 days" in body and "To review" in body
     assert "**1** 📜 **AI policy & acceptable-use standard** · Organisation-wide" in body
     assert "Closes" not in body
-    assert buttons(card) == ["📊 Compliance report", "🎯 All gaps"]
+    assert buttons(card) == ["⚙️ Digest settings"]
     gaps = press(card, "🎯 All gaps")
     assert title(gaps) == "Next best actions"
     assert "CV Screening Assistant" in texts(gaps)  # the latest registered system
@@ -1276,7 +1291,7 @@ def test_weekly_digest_lists_deadlines_in_the_next_30_days(db):
     with patch("apps.teams_bot.onboarding.timezone.localdate", return_value=date(2025, 12, 15)):
         card = onboarding.weekly_digest_card(library_state())
     body = texts(card)
-    assert "📅 2026-01-01 – **China AI rules**: Amended Cybersecurity Law" in body
+    assert "📅 1 January 2026 – **China AI rules**: Amended Cybersecurity Law" in body
     assert "No deadlines in the next 30 days." not in body
 
     card = onboarding.weekly_digest_card(library_state())
@@ -1981,7 +1996,7 @@ def test_high_risk_review_is_posted_once(team, posts):
     assert system["review"]["status"] == "pending" and system["review"]["tier"] == "High risk"
     card = posts.call_args.args[3]["attachments"][0]["content"]
     assert "Review needed" in texts(card) and "CV Screening Assistant" in texts(card)
-    assert title(press(card, "🔎 Open assessment")) == "CV Screening Assistant"
+    assert title(press(card, "🔎 Review it")) == "Review needed: CV Screening Assistant"
 
     assess(nineteen, sys_regions="eu")  # assessed again: no second review
     assert posts.call_count == 1
@@ -2158,3 +2173,201 @@ def test_the_whole_flow_from_screen_one_to_the_library(team, posts):
     signup = TeamsSignup.objects.get(tenant_id=TENANT)
     assert signup.step == 15 and signup.completed
     assert signup.systems_count == 1 and signup.evidence_count == 1 and signup.report_viewed_at
+
+
+# --- review, the AI system register, files and the daily job (screens 42 to 44) ---------
+
+
+def high_risk_system():
+    """An EU hiring system (high risk) owned by Sam, waiting for review."""
+    return assess(register(), sys_regions="eu", sys_owner="aad-2")
+
+
+def test_review_approve_tells_the_owner(team):
+    high_risk_system()
+    with_dashboard()  # where the owner is found for the 1:1 message
+    review = press(press(full_setup(), "🚀 Finish setup"), "🗂️ Your AI systems")
+    review = press(review, "🔎 CV Screening Assistant")  # in review: the row opens the review
+    assert title(review) == "Review needed: CV Screening Assistant"
+    body = texts(review)
+    assert "Approve it, or say what needs to change." in body
+    assert '"title": "Business owner", "value": "Sam Lee"' in body
+    assert "**EU AI Act** · High risk" in body and "Influences decisions about" in body
+    assert "Sam Lee will get this note." in body
+    with patch("apps.teams_bot.bot_api.send_personal") as dm:
+        approved = press(review, "✅ Approve")
+    assert title(approved) == "CV Screening Assistant is approved"
+    assert "Approved by Priya Sharma. Sam Lee has been told." in texts(approved)
+    service_url, tenant, channel, aad, message = dm.call_args.args
+    assert (aad, tenant) == ("aad-2", TENANT)
+    assert message["text"] == "✅ **CV Screening Assistant** was approved by Priya Sharma."
+    [system] = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["systems"]
+    assert system["review"]["status"] == "approved" and system["review"]["by"]["aad"] == "aad-1"
+    assert [h["status"] for h in system["review_history"]] == ["approved"]
+    signup = TeamsSignup.objects.get(tenant_id=TENANT)
+    assert signup.reviews_decided == 1 and signup.last_review_at
+
+
+def test_request_changes_needs_a_note_and_review_again_reopens(team):
+    high_risk_system()
+    register_card = press(press(full_setup(), "🚀 Finish setup"), "🗂️ Your AI systems")
+    review = press(register_card, "🔎 CV Screening Assistant")
+    again = press(review, "📨 Send", review_note="  ")
+    assert "Say what needs to change first." in texts(again)
+    with patch("apps.teams_bot.bot_api.send_personal", side_effect=Exception("no 1:1")):
+        with patch("apps.teams_bot.bot_api.post_to_channel") as channel:
+            TeamsWorkspace.objects.filter(tenant_id=TENANT).update(
+                dashboard_channel_id="19:dash@thread"
+            )
+            changed = press(review, "📨 Send", review_note="Add a human check")
+    assert title(changed) == "Changes requested: CV Screening Assistant"
+    assert "“Add a human check”" in texts(changed)
+    assert "asked for changes to **CV Screening Assistant**: Add a human check" in json.dumps(
+        channel.call_args.args[3], ensure_ascii=False
+    )  # the 1:1 message failed, so it went to the channel
+    reopened = press(changed, "↺ Review again")
+    assert title(reopened) == "Review needed: CV Screening Assistant"
+    [system] = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["systems"]
+    assert [h["status"] for h in system["review_history"]] == ["changes", "pending"]
+
+
+def test_only_admins_and_compliance_decide(team):
+    high_risk_system()
+    TeamsWorkspace.objects.filter(tenant_id=TENANT).update(
+        onboarding={
+            **TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding,
+            "team_setup": {"admins": [{"aad": "aad-3", "name": "Alex Chen"}], "compliance": []},
+        }
+    )
+    card = onboarding.review_card(
+        onboarding._rehydrate({"tenant": TENANT, "aad": "aad-1", "name": "Priya Sharma"})
+    )
+    assert "Only an admin or the compliance team can approve" in texts(card)
+    assert "✅ Approve" not in body_buttons(card)
+
+
+def test_register_lists_filters_searches_and_downloads(team):
+    assess(register(), sys_name="=HYPERLINK(1)", sys_decisions="", sys_regions="cn")
+    high_risk_system()
+    card = press(press(full_setup(), "🚀 Finish setup"), "🗂️ Your AI systems")
+    body = texts(card)
+    assert title(card) == "Your AI systems"
+    assert "2 systems in the register, 1 high risk." in body
+    assert body_buttons(card)[:4] == [
+        "● All (2)",
+        "High risk (1)",
+        "In review (1)",
+        "Changes requested (0)",
+    ]
+    high = press(card, "High risk (1)")
+    rows = [t for t in body_buttons(high) if t.startswith("🔎 ") and t != "🔎 Search"]
+    assert rows == ["🔎 CV Screening Assistant"]
+    found = press(card, "🔎 Search", sys_find="hyperlink")
+    assert [t for t in body_buttons(found) if t.startswith("🔎 ") and t != "🔎 Search"] == [
+        "🔎 =HYPERLINK(1)"
+    ]
+    none = press(card, "🔎 Search", sys_find="nothing")
+    assert "No AI system matches." in texts(none)
+
+    csv = open_link(link(card, "⬇️ Download the register")).content.decode("utf-8-sig")
+    assert csv.startswith('"System","What it does","Owner"')
+    assert '"\'=HYPERLINK(1)"' in csv  # a formula is never run in Excel
+    assert '"CV Screening Assistant"' in csv and '"High risk"' in csv and '"In review"' in csv
+    assert TeamsSignup.objects.get(tenant_id=TENANT).register_downloaded_at
+
+
+def test_an_empty_register_offers_to_register(team):
+    card = press(press(full_setup(), "🚀 Finish setup"), "🗂️ Your AI systems")
+    assert "No AI systems yet" in texts(card)
+    assert title(press(card, "➕ Register AI system")) == "Register an AI system"
+
+
+def test_calendar_file_has_every_date_with_reminders(team):
+    from datetime import date
+
+    press(full_setup(), "🚀 Finish setup")  # reminders 30 and 7 days before
+    with patch("apps.teams_bot.onboarding.timezone.localdate", return_value=date(2025, 6, 1)):
+        card = onboarding.deadlines_card(onboarding._rehydrate({"tenant": TENANT}))
+        ics = open_link(link(card, "📅 Add to my calendar")).content.decode()
+    assert ics.startswith("BEGIN:VCALENDAR\r\n") and ics.endswith("END:VCALENDAR\r\n")
+    assert "DTSTART;VALUE=DATE:20250901" in ics and "TRIGGER:-P30D" in ics
+    assert "TRIGGER:-P7D" in ics and "TRIGGER:-P1D" not in ics
+    assert TeamsSignup.objects.get(tenant_id=TENANT).calendar_downloaded_at
+
+
+def daily_workspace(**team):
+    TeamsWorkspace.objects.create(
+        tenant_id=TENANT,
+        team_id="team-1",
+        status="ready",
+        dashboard_channel_id="19:dash@thread",
+        onboarding={
+            "service_url": SERVICE,
+            "setup": {"org": "Northwind Group", "regions": ["cn"]},
+            "team_setup": {"reminders": ["30"], "digest": "none", **team},
+        },
+    )
+
+
+def test_daily_job_posts_each_reminder_once(db):
+    from datetime import date
+
+    daily_workspace()
+    with (
+        patch("apps.teams_bot.onboarding.timezone.localdate", return_value=date(2025, 8, 2)),
+        patch("apps.teams_bot.bot_api.post_to_channel") as post,
+    ):
+        assert onboarding.run_daily() == {"reminders": 1, "digests": 0}
+        assert onboarding.run_daily() == {"reminders": 0, "digests": 0}  # already sent
+    card = post.call_args.args[3]["attachments"][0]["content"]
+    assert title(card) == "China AI rules: 30 days to go"
+    assert post.call_args.args[2] == "19:dash@thread"
+    assert TeamsSignup.objects.get(tenant_id=TENANT).last_reminder_at
+
+
+def test_daily_job_posts_the_digest_on_its_day(db):
+    from datetime import date
+
+    daily_workspace(digest="monday", reminders=[])
+    with (
+        patch("apps.teams_bot.bot_api.post_to_channel") as post,
+    ):
+        with patch("apps.teams_bot.onboarding.timezone.localdate", return_value=date(2025, 8, 3)):
+            assert onboarding.run_daily()["digests"] == 0  # a Sunday
+        with patch("apps.teams_bot.onboarding.timezone.localdate", return_value=date(2025, 8, 4)):
+            assert onboarding.run_daily()["digests"] == 1
+            assert onboarding.run_daily()["digests"] == 0
+    assert title(post.call_args.args[3]["attachments"][0]["content"]) == (
+        "Your week in AI compliance"
+    )
+
+
+def test_daily_endpoint_needs_the_secret(db, settings):
+    settings.CRON_TOKEN = ""
+    assert Client().post("/api/v1/teams/cron/daily/").status_code == 403  # switched off
+    settings.CRON_TOKEN = "s3cret"
+    assert Client().post("/api/v1/teams/cron/daily/", HTTP_X_CRON_TOKEN="wrong").status_code == 403
+    with patch("apps.teams_bot.onboarding.run_daily", return_value={"reminders": 2, "digests": 1}):
+        res = Client().post("/api/v1/teams/cron/daily/", HTTP_X_CRON_TOKEN="s3cret")
+    assert res.status_code == 200 and res.json() == {"reminders": 2, "digests": 1}
+
+
+def test_personal_message_finds_the_member_and_opens_a_chat():
+    from apps.teams_bot import bot_api
+
+    calls = []
+
+    def connector(method, service_url, path, payload):
+        calls.append((method, path, payload))
+        if method == "GET":
+            return [{"id": "29:sam", "aadObjectId": "aad-2"}]
+        if path == "":
+            return {"id": "a:chat"}
+        return {}
+
+    with patch("apps.teams_bot.bot_api._connector", connector):
+        bot_api.send_personal(SERVICE, TENANT, "19:dash@thread", "aad-2", {"text": "hi"})
+        with pytest.raises(bot_api.BotApiError):
+            bot_api.send_personal(SERVICE, TENANT, "19:dash@thread", "aad-9", {"text": "hi"})
+    assert calls[1][2]["members"] == [{"id": "29:sam"}] and calls[1][2]["tenantId"] == TENANT
+    assert calls[2][:2] == ("POST", "/a%3Achat/activities")

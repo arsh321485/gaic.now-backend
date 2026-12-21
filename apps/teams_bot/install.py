@@ -154,6 +154,8 @@ def handle_install(activity):
     workspace.team_name = team.get("name") or workspace.team_name
     workspace.status = TeamsWorkspace.Status.PROVISIONING
     workspace.error = ""
+    if activity.get("serviceUrl"):  # where the daily job posts reminders and digests
+        workspace.onboarding = {**workspace.onboarding, "service_url": activity["serviceUrl"]}
     workspace.save()
 
     try:

@@ -121,6 +121,34 @@ def member(service_url, conversation_id, member_id):
     )
 
 
+def send_personal(service_url, tenant_id, channel_id, aad_id, activity):
+    """
+    A 1:1 message to a member of the team the bot is in (found by their Entra id in
+    the roster of `channel_id`), in a new or existing personal conversation.
+    """
+    roster = _connector("GET", service_url, f"/{quote(channel_id, safe='')}/members", None)
+    member = next(
+        (m for m in roster if isinstance(m, dict) and m.get("aadObjectId") == aad_id), None
+    )
+    if not member:
+        raise BotApiError(f"{aad_id} is not in the team")
+    conversation = _connector(
+        "POST",
+        service_url,
+        "",
+        {
+            "isGroup": False,
+            "bot": {"id": f"28:{settings.MICROSOFT_CLIENT_ID}"},
+            "members": [{"id": member["id"]}],
+            "tenantId": tenant_id,
+            "channelData": {"tenant": {"id": tenant_id}},
+        },
+    )
+    return _connector(
+        "POST", service_url, f"/{quote(conversation['id'], safe='')}/activities", activity
+    )
+
+
 def update(service_url, activity, message_id, new_activity):
     """Replace a message the bot posted (in the conversation `activity` came from)."""
     conversation_id = quote(activity["conversation"]["id"], safe="")

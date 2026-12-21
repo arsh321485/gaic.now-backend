@@ -107,6 +107,13 @@ class TeamsSignup(models.Model):
     report_viewed_at = models.DateTimeField(null=True, blank=True)
     iso_viewed_at = models.DateTimeField(null=True, blank=True)
     library_searched_at = models.DateTimeField(null=True, blank=True)
+    # Reviews of high-risk systems, downloads, and what the daily job posted
+    reviews_decided = models.PositiveIntegerField(default=0)
+    last_review_at = models.DateTimeField(null=True, blank=True)
+    register_downloaded_at = models.DateTimeField(null=True, blank=True)
+    calendar_downloaded_at = models.DateTimeField(null=True, blank=True)
+    last_reminder_at = models.DateTimeField(null=True, blank=True)
+    last_digest_at = models.DateTimeField(null=True, blank=True)
     # {"name", "aad"} of whoever pressed the last button
     updated_by = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)

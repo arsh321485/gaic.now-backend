@@ -175,6 +175,9 @@ BACKEND_URL = "https://gaic-now-backend.onrender.com"
 FRONTEND_URL = "https://gaic-now-frontend-mu.vercel.app"
 # Microsoft AI Cloud Partner Program (MPN) id, from Partner Center; empty until enrolled.
 MICROSOFT_PARTNER_ID = env("MICROSOFT_PARTNER_ID", default="")
+# Secret the daily job (GitHub Actions) sends to /api/v1/teams/cron/daily/; empty turns
+# the endpoint off.
+CRON_TOKEN = env("CRON_TOKEN", default="")
 
 
 # Internationalization
