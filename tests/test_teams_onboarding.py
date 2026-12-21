@@ -709,24 +709,23 @@ def test_control_panel_opens_region_briefing(team):
     eighteen = press(fourteen, "🗺️ Region briefing")
     assert title(eighteen) == "What applies where you operate"
     body = texts(eighteen)
-    assert "iso42001ready tracks 1 law across 1 region, and what to do first." in body
-    assert "**China AI rules** · ✅ In force" in body
+    assert "1 law tracked in China, and what to do first." in body
+    assert "Region briefing" in body and "**CN China**" in body
+    assert "**China AI rules**" in body and "✅ In force" in body
+    assert "No dated milestone ahead" in body
     assert "☐ Check algorithm filing requirements" in body
-    assert buttons(eighteen) == [
-        "✅ Start checklist",
-        "📚 Regulation library",
-        "⏰ Deadlines",
-    ]
+    assert body_buttons(eighteen) == [None, "➕ Register AI system", "✅ Starter checklist"]
+    assert buttons(eighteen) == ["📚 Regulation library", "⏰ Deadlines"]
 
 
 def test_region_briefing_says_which_regions_are_not_in_the_library_yet():
     card = onboarding.region_briefing_card(library_state(["cn", "in", "eu"]))
-    assert "tracks 2 laws across 2 regions" in texts(card)
+    assert "2 laws tracked in China and European Union" in texts(card)
     assert "Laws for India are being added" in texts(card)
 
 
 def test_start_checklist_opens_the_starter_checklist(db):
-    after = press(onboarding.region_briefing_card(library_state()), "✅ Start checklist")
+    after = press(onboarding.region_briefing_card(library_state()), "✅ Starter checklist")
     assert title(after) == "✅ Starter checklist · 0 of 7 done"
 
 
@@ -811,7 +810,7 @@ def assess(nineteen, **inputs):
 
 def test_register_form_is_prefilled_from_setup(team):
     nineteen = register()
-    assert "New AI system" in texts(nineteen)
+    assert title(nineteen) == "Register an AI system" and "Step 1 of 4" in texts(nineteen)
     inputs = {b["id"]: b for b in nineteen["body"] if "id" in b}
     assert list(inputs) == [
         "sys_name",
@@ -821,33 +820,40 @@ def test_register_form_is_prefilled_from_setup(team):
         "sys_regions",
         "sys_decisions",
         "sys_traits",
+        "sys_banned",
         "sys_size",
         "sys_public",
     ]
-    assert inputs["sys_name"]["value"] == ""
+    assert inputs["sys_name"]["value"] == "" and inputs["sys_name"]["isRequired"]
     assert inputs["sys_owner"]["value"] == "aad-1"  # whoever registers it
     assert [c["title"] for c in inputs["sys_owner"]["choices"]] == [
-        "Priya Sharma",
-        "Sam Lee",
-        "Alex Chen",
+        "Alex Chen · alex@contoso.com",
+        "Priya Sharma (you) · priya@contoso.com",
+        "Sam Lee · sam@contoso.com",
     ]
     assert inputs["sys_regions"]["value"] == "cn,in"
     assert len(inputs["sys_regions"]["choices"]) == 18
     assert len(inputs["sys_decisions"]["choices"]) == 12
-    assert len(inputs["sys_traits"]["choices"]) == 17
-    assert inputs["sys_size"]["value"] == "large" and inputs["sys_role"]["value"] == "deployer"
+    # The banned uses are asked on their own.
+    assert len(inputs["sys_traits"]["choices"]) == 13
+    assert [c["title"] for c in inputs["sys_banned"]["choices"]][0] == "Social scoring of people"
+    assert inputs["sys_size"]["value"] == "large"
+    assert inputs["sys_role"]["value"] == ""
+    assert inputs["sys_role"]["placeholder"] == "Select a role"
     assert buttons(nineteen) == ["Assess 🚀"]
 
 
 def test_register_buttons_on_trial_and_control_panel_open_the_form(team):
-    assert "New AI system" in texts(press(trial_started(), "➕ Register AI system"))
+    assert title(press(trial_started(), "➕ Register AI system")) == "Register an AI system"
     fourteen = press(full_setup(), "🚀 Finish setup")
-    assert "New AI system" in texts(press(fourteen, "➕ Register AI system"))
+    assert title(press(fourteen, "➕ Register AI system")) == "Register an AI system"
 
 
 def test_register_needs_a_name_and_a_region(team):
     again = assess(register(), sys_name=" ")
-    assert "New AI system" in texts(again) and "Enter the system name." in texts(again)
+    assert title(again) == "Register an AI system" and "Enter the system name." in texts(again)
+    again = assess(register(), sys_role="")
+    assert "Select your role for this system." in texts(again)
     again = assess(register(), sys_regions="")
     assert "Pick at least one region." in texts(again)
     assert "systems" not in TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding
@@ -857,19 +863,18 @@ def test_assess_saves_the_system_and_shows_the_assessment(team):
     twenty = assess(register())
     body = texts(twenty)
     assert title(twenty) == "CV Screening Assistant"
-    assert "Northwind Group" in body and "✓ Registered" in body
-    assert "Highest tier: Limited risk · 🔴 At risk" in body
-    assert "Assessed against 2 laws in its regions" in body
+    assert "Matched to 2 laws and frameworks · Owner: Sam Lee" in body
+    assert "Risk tier: Limited risk" in body and "🔴 At risk" in body
+    assert "0%" in body and "requirements still need evidence." in body
     # Only the China obligations for these traits (chats, personal data), as in the design.
-    assert "**GenAI Measures Art. 9-10, 15**  User agreements" in body
-    assert "**PIPL Art. 24, 55**" in body
+    assert "User agreements" in body and "GenAI Measures Art. 9-10, 15" in body
+    assert "PIPL Art. 24, 55" in body
     assert "Algorithm filing" not in body
-    assert "**Cl. 4**  Context of the organisation" in body and "and 14 more" in body
-    assert buttons(twenty) == [
-        "🧾 Record evidence",
-        "🎯 Gaps",
-        "📊 Report",
-    ]
+    assert "**China AI rules**" in body and "**ISO/IEC 42001**" in body
+    assert "Context of the organisation" in body and "Show 12 more" in body
+    assert "Add evidence" in body_buttons(twenty)
+    assert body_buttons(twenty)[-2:] == ["🧾 Record evidence", "📊 Compliance report"]
+    assert buttons(twenty) == ["✏️ Edit answers", "🎯 Gaps"]
 
     [system] = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["systems"]
     assert system["name"] == "CV Screening Assistant" and system["regions"] == ["cn"]
@@ -893,10 +898,13 @@ def test_pressing_assess_again_updates_the_same_system(team):
 def test_assessment_flags_prohibited_practices_and_regions_without_laws(team):
     twenty = assess(register(), sys_regions="cn,in", sys_traits="social_scoring")
     body = texts(twenty)
-    assert "Highest tier: ⛔ Possibly prohibited" in body
-    assert "⛔ Flagged: Social scoring of people." in body
+    assert "Risk tier: ⛔ Possibly prohibited" in body
+    assert "At least one law bans this use (Social scoring of people)" in body
+    assert "posted in ISO42001 Dashboard for review" in body
     assert "Laws for India are being added" in body
-    assert "No obligations for this system's traits." in body
+    assert "This use is banned" in body
+    [system] = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["systems"]
+    assert system["review"]["status"] == "pending"
 
 
 def test_owner_must_be_a_team_member(team):
@@ -962,7 +970,8 @@ def test_record_evidence_saves_and_leaves_the_task_list(team):
     assert list(inputs) == ["ev_control", "ev_status", "ev_link", "ev_note"]
     assert inputs["ev_control"]["value"] == "IMP-01"
     assert len(inputs["ev_control"]["choices"]) == 29
-    assert inputs["ev_status"]["value"] == "implemented"
+    assert inputs["ev_status"]["value"] == "" and inputs["ev_status"]["isRequired"]
+    assert title(twentyone) == "Record evidence" and "Step 3 of 4" in texts(twentyone)
 
     twentytwo = press(
         twentyone,
@@ -976,7 +985,10 @@ def test_record_evidence_saves_and_leaves_the_task_list(team):
         "✅ ⚖️ **Algorithmic / fundamental-rights impact assessment** marked **implemented** "
         "for CV Screening Assistant."
     ) in texts(twentytwo)
-    assert buttons(twentytwo) == ["📋 Next task", "🔎 Open assessment"]
+    assert title(twentytwo) == "Evidence saved"
+    assert buttons(twentytwo) == ["➡️ Next task", "📋 My tasks", "🔎 Open assessment"]
+    assert body_buttons(twentytwo) == ["🔗 Open the proof"]
+    assert "UP NEXT" in texts(twentytwo)
 
     [record] = evidence()
     assert record["control"] == "IMP-01" and record["status"] == "implemented"
@@ -984,7 +996,7 @@ def test_record_evidence_saves_and_leaves_the_task_list(team):
     assert record["link"] == "https://wiki.example.com/impact-assessment"
     assert record["by"]["name"] == "Priya Sharma" and record["at"]
 
-    tasks = press(twentytwo, "📋 Next task")
+    tasks = press(twentytwo, "📋 My tasks")
     assert "Algorithmic / fundamental-rights impact assessment" not in texts(tasks)
     assert "**2** 📢 **Transparency notice to users**" in texts(tasks)
     assert title(press(twentytwo, "🔎 Open assessment")) == "CV Screening Assistant"
@@ -1001,11 +1013,18 @@ def test_evidence_form_checks_the_link_and_needs_proof(team):
     assert [r["status"] for r in evidence()] == ["planned"]
 
 
+def add_evidence(card, control):
+    """Press the assessment's Add evidence button for this control."""
+    found = all_actions(card["body"])
+    action = next(a for a in found if (a.get("data") or {}).get("control") == control)
+    return press({"body": [], "actions": [action]}, action["title"])
+
+
 def test_recording_again_replaces_and_prefills(team):
     twenty = assess(register())
     save = {"ev_control": "IMP-01", "ev_link": "https://x.example/1"}
     press(press(twenty, "🧾 Record evidence"), "Save ✅", ev_status="partial", **save)
-    again = press(twenty, "🧾 Record evidence")
+    again = add_evidence(twenty, "IMP-01")
     inputs = {b["id"]: b for b in again["body"] if "id" in b}
     assert inputs["ev_status"]["value"] == "partial"
     assert inputs["ev_link"]["value"] == "https://x.example/1"
@@ -1020,10 +1039,10 @@ def test_not_applicable_closes_the_task(team):
         "➖ ⚖️ **Algorithmic / fundamental-rights impact assessment** marked "
         "**not applicable** for CV Screening Assistant."
     ) in texts(thirtyfive)
-    assert buttons(thirtyfive) == ["📋 Next task", "🔎 Open assessment"]
+    assert buttons(thirtyfive) == ["➡️ Next task", "📋 My tasks", "🔎 Open assessment"]
     assert [(r["control"], r["status"]) for r in evidence()] == [("IMP-01", "na")]
 
-    after = press(thirtyfive, "📋 Next task")
+    after = press(thirtyfive, "📋 My tasks")
     assert title(after) == "📋 Your next 5 task(s)"
     assert "Algorithmic / fundamental-rights impact assessment" not in texts(after)
 
@@ -1060,7 +1079,7 @@ def test_starter_checklist_records_organisation_wide_evidence(team):
     )
     assert "marked **implemented** for your organisation." in texts(saved)
     assert "stays in My tasks" not in texts(saved)
-    assert buttons(saved) == ["📋 Next task", "✅ Starter checklist"]
+    assert buttons(saved) == ["➡️ Next task", "📋 My tasks", "✅ Starter checklist"]
     assert evidence()[0]["system"] == ""
 
     checklist = press(saved, "✅ Starter checklist")
@@ -1071,7 +1090,7 @@ def test_starter_checklist_records_organisation_wide_evidence(team):
 
     for _ in range(5):
         marked = press(checklist, "1 · ➖ Not applicable")
-        assert buttons(marked) == ["📋 Next task", "✅ Starter checklist"]
+        assert buttons(marked) == ["➡️ Next task", "📋 My tasks", "✅ Starter checklist"]
         checklist = press(marked, "✅ Starter checklist")
     assert title(checklist) == "✅ Starter checklist · 6 of 7 done"
     # The last item left has plain buttons.
@@ -1112,7 +1131,7 @@ def with_impact_assessment():
 
 
 def test_compliance_report_before_any_evidence(team):
-    body = texts(press(assess(register()), "📊 Report"))
+    body = texts(press(assess(register()), "📊 Compliance report"))
     assert "Compliance report" in body and "Northwind Group" in body
     assert '"text": "0%"' in body and "🔴 At risk" in body
     assert fact("ISO/IEC 42001", "0%") in body and fact("China AI rules", "0%") in body
@@ -1123,7 +1142,7 @@ def test_compliance_report_before_any_evidence(team):
 
 
 def test_compliance_report_scores_recorded_evidence(team):
-    report = press(with_impact_assessment(), "📊 Report")
+    report = press(with_impact_assessment(), "📊 Compliance report")
     body = texts(report)
     # The impact assessment closes 3 of ISO/IEC 42001's areas and no China duty here.
     assert '"text": "6%"' in body
@@ -1140,17 +1159,17 @@ def test_partly_in_place_counts_half_and_not_applicable_is_left_out(team):
     twenty = assess(register())
     form = press(twenty, "🧾 Record evidence")
     press(form, "Save ✅", ev_control="TRN-01", ev_status="partial", ev_note="Draft notice")
-    body = texts(press(twenty, "📊 Report"))
+    body = texts(press(twenty, "📊 Compliance report"))
     assert fact("China AI rules", "25%") in body  # half of 1 of its 2 duties
 
     tasks = press(press(twenty, "🎯 Gaps"), "📋 Work through them")
     press(tasks, "3 · ➖ Not applicable")  # TRN-01 is still listed (partly in place)
-    body = texts(press(twenty, "📊 Report"))
+    body = texts(press(twenty, "📊 Compliance report"))
     assert fact("China AI rules", "0%") in body  # 0 of 1 once TRN-01 is left out
 
 
 def test_iso_readiness_by_clause_and_annex(team):
-    twentysix = press(press(with_impact_assessment(), "📊 Report"), "🏅 ISO 42001")
+    twentysix = press(press(with_impact_assessment(), "📊 Compliance report"), "🏅 ISO 42001")
     body = texts(twentysix)
     assert '"text": "7%"' in body and "ISO/IEC 42001 certification readiness" in body
     assert fact("4. Context of the organisation", "0%") in body
@@ -1248,7 +1267,7 @@ def test_no_open_tasks_and_start_again(team):
     tasks = press(fourteen, "📋 My tasks")
     assert buttons(tasks) == ["↺ Start the tasks again"]
     for _ in range(11):  # the eleven organisation-wide tasks
-        tasks = press(press(tasks, "1 · ➖ Not applicable"), "📋 Next task")
+        tasks = press(press(tasks, "1 · ➖ Not applicable"), "📋 My tasks")
     assert title(tasks) == "🎉 No open tasks."
     assert "Every applicable control has evidence." in texts(tasks)
     assert buttons(tasks) == ["📊 Compliance report", "↺ Start the tasks again"]
@@ -1315,9 +1334,10 @@ def test_every_obligation_maps_to_a_control():
 def test_eu_hiring_system_is_high_risk(team):
     twenty = assess(register(), sys_regions="eu,cn")
     body = texts(twenty)
-    assert "Highest tier: High risk" in body
-    assert "**EU AI Act** · High risk" in body and "**China AI rules** · Limited risk" in body
-    assert "Assessed against 3 laws in its regions" in body
+    assert "Risk tier: High risk" in body
+    assert "This is a high-risk system" in body
+    assert "High risk · 0% ·" in body and "Limited risk · 0% ·" in body
+    assert "Matched to 3 laws and frameworks" in body
 
 
 # --- people and roles, region reports (screens 32, 33, 39, 40) --------------------------
@@ -1536,7 +1556,7 @@ def test_change_policy_details(team):
 
 def test_report_and_iso_open_their_documents(team):
     twenty = assess(register())
-    report = press(twenty, "📊 Report")
+    report = press(twenty, "📊 Compliance report")
     assert buttons(report) == ["📄 Open full report", "🏅 ISO 42001"]
     page = open_link(link(report, "📄 Open full report")).content.decode()
     assert "Compliance by regulation" in page and "China AI rules" in page
@@ -1569,7 +1589,7 @@ def test_back_leads_out_of_the_tasks_evidence_loop(team):
     for _ in range(2):  # tasks → evidence → saved → tasks, twice
         form = press(tasks, "1 · 🧾 Record evidence")
         saved = press(form, "Save ✅", ev_status="planned", ev_link="", ev_note="")
-        tasks = press(saved, "📋 Next task")
+        tasks = press(saved, "📋 My tasks")
     assert title(press(tasks, "← Back")) == "🎯 Next best actions"
 
 
@@ -1590,7 +1610,7 @@ def test_recorded_evidence_closes_an_organisation_task_without_a_system(team):
         ev_status="implemented",
         ev_link="https://wiki.example.com/proof",
     )
-    after = press(saved, "📋 Next task")
+    after = press(saved, "📋 My tasks")
     task_name = name_of_task_2.split("**")[3]
     assert task_name not in texts(after)
     assert [(r["control"], r["status"], r["system"]) for r in evidence()] == [
@@ -1603,7 +1623,7 @@ def test_partly_done_evidence_says_the_task_stays_and_shows_in_my_tasks(team):
     form = press(tasks, "1 · 🧾 Record evidence")
     saved = press(form, "Save ✅", ev_status="partial", ev_link="", ev_note="Drafting")
     assert "This task stays in My tasks until it is implemented" in texts(saved)
-    tasks = press(saved, "📋 Next task")
+    tasks = press(saved, "📋 My tasks")
     first = [
         b["text"]
         for b in tasks["body"]
@@ -1872,3 +1892,79 @@ def test_an_organisation_set_up_before_starts_from_its_saved_answers(db):
     press(press(screen_four(), "Accept ✓"), "🚀 Start")
     signup = signup_record()
     assert signup.step == 5 and signup.consent_accepted_at
+
+
+# --- AI systems and evidence from the new designs (screens 18 to 22) --------------------
+
+
+def test_edit_answers_changes_the_same_system(team):
+    twenty = assess(register())
+    form = press(twenty, "✏️ Edit answers")
+    assert title(form) == "Edit CV Screening Assistant"
+    assert value_of(form, "sys_name") == "CV Screening Assistant"
+    again = press(
+        form,
+        "Assess 🚀",
+        sys_name="CV Screener v2",
+        sys_role="deployer",
+        sys_regions="cn",
+        sys_traits="personal_data",
+        sys_banned="",
+    )
+    assert title(again) == "CV Screener v2"
+    systems = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["systems"]
+    assert [s["name"] for s in systems] == ["CV Screener v2"]
+    assert systems[0]["traits"] == ["personal_data"]  # a cleared choice is saved as cleared
+
+
+def test_banned_uses_are_saved_on_their_own(team):
+    assess(register(), sys_traits="chats", sys_banned="social_scoring,not-a-use")
+    [system] = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["systems"]
+    assert system["traits"] == ["chats"] and system["banned"] == ["social_scoring"]
+
+
+def test_high_risk_review_is_posted_once(team, posts):
+    TeamsWorkspace.objects.filter(tenant_id=TENANT).update(dashboard_channel_id="19:dash@thread")
+    nineteen = register()
+    twenty = assess(nineteen, sys_regions="eu")
+    assert "This is a high-risk system, so it has been posted in" in texts(twenty)
+    [system] = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["systems"]
+    assert system["review"]["status"] == "pending" and system["review"]["tier"] == "High risk"
+    card = posts.call_args.args[3]["attachments"][0]["content"]
+    assert "Review needed" in texts(card) and "CV Screening Assistant" in texts(card)
+    assert title(press(card, "🔎 Open assessment")) == "CV Screening Assistant"
+
+    assess(nineteen, sys_regions="eu")  # assessed again: no second review
+    assert posts.call_count == 1
+
+
+def test_systems_and_evidence_are_counted_on_the_signup(team):
+    twenty = assess(register())
+    press(
+        press(twenty, "🧾 Record evidence"),
+        "Save ✅",
+        ev_control="IMP-01",
+        ev_status="planned",
+    )
+    signup = TeamsSignup.objects.get(tenant_id=TENANT)
+    assert signup.systems_count == 1 and signup.first_system_at
+    assert signup.evidence_count == 1 and signup.first_evidence_at
+
+
+def test_evidence_needs_a_control_and_a_status(team):
+    form = press(assess(register()), "🧾 Record evidence")
+    assert find_input(form, "ev_control")["value"] == ""
+    again = press(form, "Save ✅", ev_status="planned")
+    assert "Select a control." in texts(again)
+    again = press(form, "Save ✅", ev_control="IMP-01")
+    assert "Select a status." in texts(again)
+
+
+def test_next_task_opens_the_evidence_form_for_it(team):
+    twenty = assess(register())
+    saved = press(
+        press(twenty, "🧾 Record evidence"), "Save ✅", ev_control="IMP-01", ev_status="planned"
+    )
+    form = press(saved, "➡️ Next task")
+    assert title(form) == "Record evidence"
+    assert find_input(form, "ev_control")["value"] == "GOV-02"  # the task that closes most

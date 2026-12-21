@@ -98,6 +98,11 @@ class TeamsSignup(models.Model):
     checklist_done = models.PositiveSmallIntegerField(default=0)
     checklist_saved_at = models.DateTimeField(null=True, blank=True)
     welcome_posted_at = models.DateTimeField(null=True, blank=True)
+    # Real use after setup: AI systems registered and evidence recorded
+    first_system_at = models.DateTimeField(null=True, blank=True)
+    systems_count = models.PositiveIntegerField(default=0)
+    first_evidence_at = models.DateTimeField(null=True, blank=True)
+    evidence_count = models.PositiveIntegerField(default=0)
     # {"name", "aad"} of whoever pressed the last button
     updated_by = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)

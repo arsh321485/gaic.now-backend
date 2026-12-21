@@ -253,6 +253,11 @@ def _hero(step, title, subtitle, *below, icon=None, background="hero"):
 
 # Hero progress pictures other than "Step n of 5": (picture, alt text).
 PROGRESS = {
+    "briefing": ("done-briefing", "Region briefing"),
+    "sys-1": ("sys-1", "Step 1 of 4"),
+    "sys-2": ("sys-2", "Step 2 of 4"),
+    "sys-3": ("sys-3", "Step 3 of 4"),
+    "saved": ("done-saved", "Saved"),
     "team-1": ("team-1", "Team setup 1 of 3"),
     "team-2": ("team-2", "Team setup 2 of 3"),
     "team-3": ("team-3", "Team setup 3 of 3"),
@@ -1900,80 +1905,102 @@ def _missing_regions_note(regions):
     )
 
 
+def _hint(text):
+    """The small grey line under a form label."""
+    return _text(text, size="Small", isSubtle=True, spacing="None")
+
+
+def _next_date(law):
+    """(day, what) of the law's next dated milestone, or None."""
+    today = timezone.localdate().isoformat()
+    return next(((day, what) for day, what in sorted(law["key_dates"]) if day >= today), None)
+
+
+def _law_line(law):
+    icon, word = regulations.STATUS[law["status"]]
+    upcoming = _next_date(law)
+    return _columns(
+        [
+            (
+                "stretch",
+                [
+                    _text(f"**{law['name']}**", size="Small"),
+                    _hint(
+                        f"Next: {_long_date(upcoming[0])}, {upcoming[1]}"
+                        if upcoming
+                        else "No dated milestone ahead"
+                    ),
+                ],
+            ),
+            ("auto", [_text(f"{icon} {word}", size="Small", weight="Bolder")]),
+        ],
+        spacing="Small",
+    )
+
+
 def region_briefing_card(state, error=None):
-    """Screen 18: what applies where you operate."""
+    """Screen 18 (design 16): what applies where you operate."""
     regions = _org_regions(state)
     laws = regulations.laws_for(regions)
     covered = [r for r in regions if regulations.laws_for([r])]
+    names = [_region_label(r)[1] for r in covered]
+    where = f"{len(names)} regions" if len(names) > 2 else " and ".join(names) or "your regions"
+    evidence, ticks = _evidence(state), _ticks(state)
     body = [
-        _header(state),
-        _title("What applies where you operate"),
-        _text(
-            f"iso42001ready tracks {len(laws)} law{'s' if len(laws) != 1 else ''} across "
-            f"{len(covered)} region{'s' if len(covered) != 1 else ''}, and what to do first.",
-            isSubtle=True,
-            spacing="Small",
+        _hero(
+            "briefing",
+            "What applies where you operate",
+            f"{len(laws)} law{'s' if len(laws) != 1 else ''} tracked in {where}, "
+            "and what to do first.",
         ),
     ]
-    for region in covered:
+    for index, region in enumerate(covered):
         short, name = _region_label(region)
         region_laws = regulations.laws_for([region])
         steps = CHECKLISTS.get(region, [])
-        body.append(
+        inside = [_law_line(law) for law in region_laws]
+        if steps:
+            inside.append(_lead("First steps"))
+            inside += [
+                _text(
+                    f"{'☑' if _item_done(code, evidence, ticks) else '☐'} {step}",
+                    size="Small",
+                    spacing="Small",
+                )
+                for step, code in steps
+            ]
+        body += [
+            _toggle_row(
+                f"{short} {name}",
+                f"{len(region_laws)} law{'s' if len(region_laws) != 1 else ''} tracked",
+                f"region-{region}",
+            ),
             {
                 "type": "Container",
-                "style": "emphasis",
-                "spacing": "Large",
-                "items": [
-                    {
-                        "type": "ColumnSet",
-                        "columns": [
-                            {
-                                "type": "Column",
-                                "width": "stretch",
-                                "items": [_text(f"**{short}** {name}", size="Medium")],
-                            },
-                            {
-                                "type": "Column",
-                                "width": "auto",
-                                "items": [
-                                    _text(
-                                        f"{len(region_laws)} law"
-                                        f"{'s' if len(region_laws) != 1 else ''}",
-                                        isSubtle=True,
-                                    )
-                                ],
-                            },
-                        ],
-                    },
-                    *[
-                        _text(
-                            f"**{law['name']}** · {' '.join(regulations.STATUS[law['status']])}",
-                            spacing="Small",
-                        )
-                        for law in region_laws
-                    ],
-                    *(
-                        [
-                            _text("First steps", weight="Bolder", spacing="Medium"),
-                            _text("\n".join(f"☐ {step}" for step, _ in steps), spacing="Small"),
-                        ]
-                        if steps
-                        else []
-                    ),
-                ],
-            }
-        )
-    body.append(_missing_regions_note(regions))
-    return _plain_card(
+                "id": f"region-{region}",
+                "isVisible": index == 0,
+                "items": inside,
+            },
+        ]
+    body += [
+        _missing_regions_note(regions),
+        {
+            "type": "ActionSet",
+            "spacing": "Medium",
+            "actions": [
+                _go("➕ Register AI system", 19, state, primary=True, keep_inputs=False),
+                _go("✅ Starter checklist", 27, state, keep_inputs=False),
+            ],
+        },
+        _notice(state),
+        _error(error),
+    ]
+    return _card(
         body,
         [
-            _go("✅ Start checklist", 27, state, primary=True, keep_inputs=False),
             _go("📚 Regulation library", 28, state, keep_inputs=False),
             _go("⏰ Deadlines", 30, state, keep_inputs=False),
         ],
-        error,
-        state,
     )
 
 
@@ -2161,9 +2188,13 @@ SYSTEM_FIELDS = (
     "sys_regions",
     "sys_decisions",
     "sys_traits",
+    "sys_banned",
     "sys_size",
     "sys_public",
 )
+# Screen 19 asks about banned uses on their own: (value, title) without the ⛔.
+BANNED_USES = [(value, title[2:]) for value, title in TRAITS if value in PROHIBITED]
+USES = [(value, title) for value, title in TRAITS if value not in PROHIBITED]
 NEXT_ACTIONS_SHOWN = 4
 
 
@@ -2175,10 +2206,11 @@ def _new_system(state):
     state.update(
         sys_id=uuid.uuid4().hex,
         sys_owner=state.get("aad", ""),
-        sys_role="deployer",
+        sys_role="",
         sys_regions=[r for r in state.get("regions", []) if r in system_regions],
         sys_decisions=[],
         sys_traits=[],
+        sys_banned=[],
         sys_size=SIZE_FROM_SETUP.get(state.get("size"), "medium"),
         sys_public=state.get("sector") == "public",
     )
@@ -2187,7 +2219,7 @@ def _new_system(state):
 
 def _system_traits(state):
     """The system's traits, plus "provider" when the organisation builds it."""
-    traits = set(state.get("sys_traits", []))
+    traits = set(state.get("sys_traits") or []) | set(state.get("sys_banned") or [])
     if state.get("sys_role") in ("provider", "both"):
         traits.add("provider")
     return traits
@@ -2197,42 +2229,76 @@ def _system_laws(state):
     return regulations.laws_for(state.get("sys_regions", []))
 
 
+def _is_saved_system(state):
+    return any(s.get("id") == state.get("sys_id") for s in _saved(state).get("systems", []))
+
+
 def register_system_card(state, error=None):
-    """Screen 19: register an AI system."""
+    """Screen 19 (design 17): register an AI system, or change its answers."""
     if not state.get("sys_id"):
         _new_system(state)
     members = _team_members(state)
+    owners = [
+        (user_id, _person_title(state, user_id, name))
+        for user_id, name in sorted(members.items(), key=lambda item: item[1].lower())
+    ]
+    editing = _is_saved_system(state)
     return _card(
         [
-            _form_title("New AI system"),
-            _label("🤖 System name"),
-            _field(
-                "sys_name",
-                state.get("sys_name", ""),
-                placeholder="e.g. CV screening assistant",
-                max_length=80,
+            _hero(
+                "sys-1",
+                f"Edit {state.get('sys_name') or 'AI system'}"
+                if editing
+                else "Register an AI system",
+                "Tell us what it does. We match it to every AI law that applies.",
             ),
-            _label("📝 What does it do?"),
+            _group("icon-doc", "About the system", "What it is and who looks after it"),
+            _form_label("🤖 System name (required)"),
+            _hint("The name your team uses"),
+            {
+                **_field(
+                    "sys_name",
+                    state.get("sys_name", ""),
+                    placeholder="e.g. CV screening assistant",
+                    max_length=80,
+                ),
+                "isRequired": True,
+                "errorMessage": "Enter the system name.",
+            },
+            _form_label("📝 What does it do?"),
+            _hint("Purpose, users, vendor or model"),
             _field(
                 "sys_purpose",
                 state.get("sys_purpose", ""),
                 multiline=True,
-                placeholder="Purpose, users, vendor/model",
+                placeholder="e.g. Ranks job applicants for recruiters",
                 max_length=1000,
             ),
-            _label("👤 Business owner"),
-            _choice("sys_owner", list(members.items()), state.get("sys_owner", "")),
-            _label("🏗️ Your role for this system"),
-            _choice("sys_role", SYSTEM_ROLES, state["sys_role"]),
-            _label("🌍 Where is it used, or whose people does it affect?"),
+            _form_label("👤 Business owner"),
+            _hint("The person accountable for this system"),
+            _choice("sys_owner", owners, state.get("sys_owner", "")),
+            _form_label("🏗️ Your role for this system (required)"),
+            _hint("Builders and users have different duties"),
+            _choice(
+                "sys_role",
+                SYSTEM_ROLES,
+                state.get("sys_role"),
+                placeholder="Select a role",
+                required="Select your role for this system.",
+            ),
+            _group("icon-scale", "Reach and impact", "This decides which laws apply"),
+            _form_label("🌍 Where is it used? (required)"),
+            _hint("Include places where it affects people"),
             _choice(
                 "sys_regions",
                 SYSTEM_REGIONS,
                 state["sys_regions"],
                 multi=True,
-                placeholder="Pick one or more regions",
+                placeholder="Select regions",
+                required="Pick at least one region.",
             ),
-            _label("⚖️ Does it make or influence decisions about…"),
+            _form_label("⚖️ Does it influence decisions about any of these?"),
+            _hint("Leave empty if none apply"),
             _choice(
                 "sys_decisions",
                 DECISIONS,
@@ -2240,11 +2306,28 @@ def register_system_card(state, error=None):
                 multi=True,
                 placeholder="None of these",
             ),
-            _label("🔎 Characteristics"),
+            _group("icon-tools", "How it works", "This decides the risk tier"),
+            _form_label("🔎 What does it do or use?"),
+            _hint("Select everything that applies"),
             _choice(
-                "sys_traits", TRAITS, state["sys_traits"], multi=True, placeholder="None of these"
+                "sys_traits",
+                USES,
+                [t for t in state["sys_traits"] if t not in PROHIBITED],
+                multi=True,
+                placeholder="None of these",
             ),
-            _label("🏢 Organisation size"),
+            _form_label("⛔ Does it do any of these?"),
+            _hint("These uses are banned in some places"),
+            _choice(
+                "sys_banned",
+                BANNED_USES,
+                state.get("sys_banned") or [t for t in state["sys_traits"] if t in PROHIBITED],
+                multi=True,
+                placeholder="None of these",
+            ),
+            _group("icon-people", "Your organisation", "Filled in from your setup"),
+            _form_label("🏢 Organisation size"),
+            _hint("Some laws are lighter for small organisations"),
             _choice("sys_size", SYSTEM_SIZES, state["sys_size"]),
             {
                 "type": "Input.Toggle",
@@ -2257,114 +2340,244 @@ def register_system_card(state, error=None):
             },
             _error(error),
         ],
-        [_go("Assess 🚀", 20, state, primary=True)],
+        [_go("Assess 🚀", 20, state, primary=True, form="system")],
     )
 
 
-def _assessment_block(name, tier, items, shown=2):
-    """One law (or ISO/IEC 42001) on the assessment: its tier, score and first items."""
-    lines = [f"**{ref}**  {text}" for ref, text in items[:shown]]
-    if len(items) > shown:
-        lines.append(f"and {len(items) - shown} more")
-    return {
-        "type": "Container",
-        "style": "emphasis",
-        "spacing": "Medium",
-        "items": [
-            {
-                "type": "ColumnSet",
-                "columns": [
-                    {
-                        "type": "Column",
-                        "width": "stretch",
-                        "items": [_text(f"**{name}** · {tier}")],
-                    },
-                    {
-                        "type": "Column",
-                        "width": "auto",
-                        "items": [_text("0%", weight="Bolder", color="Attention")],
-                    },
-                ],
-            },
-            _text(
-                "\n\n".join(lines) or "No obligations for this system's traits.",
-                size="Small",
-                spacing="Small",
-            ),
-        ],
-    }
+REQUIREMENTS_SHOWN = 4
+HIGH_TIERS = {regulations.TIERS[0], "High risk"}
 
 
-def system_assessment_card(state, error=None):
-    """Screen 20: the registered system, assessed against the laws in its regions."""
+def _system_tier(state):
+    """(highest tier, {law code: tier}, banned uses named) for the system on the card."""
     traits = _system_traits(state)
     laws = _system_laws(state)
-    prohibited = [title[2:] for value, title in TRAITS if value in PROHIBITED & traits]
+    banned = [title for value, title in BANNED_USES if value in traits]
     tiers = {law["code"]: regulations.tier(law, state.get("sys_decisions"), traits) for law in laws}
-    if prohibited:
+    if banned:
         highest = regulations.TIERS[0]
     elif laws:
         highest = min(tiers.values(), key=regulations.TIERS.index)
     else:
         highest = "Not yet classified"
-    count = len(laws) + 1  # and ISO/IEC 42001
-    body = [
-        _header(state, "AI system assessment"),
-        _text(
-            f"{state.get('org') or 'Your organisation'} · {timezone.localdate():%d %b %Y} · "
-            "✓ Registered",
-            size="Small",
-            isSubtle=True,
-            horizontalAlignment="Right",
-            spacing="Small",
-        ),
-        {
-            "type": "ColumnSet",
-            "spacing": "Medium",
-            "columns": [
-                {
-                    "type": "Column",
-                    "width": "auto",
-                    "items": [
-                        _text("0%", size="ExtraLarge", weight="Bolder", color="Attention"),
-                        _text("compliant", size="Small", isSubtle=True, spacing="None"),
-                    ],
-                },
-                {
-                    "type": "Column",
-                    "width": "stretch",
-                    "verticalContentAlignment": "Center",
-                    "items": [
-                        _text(state.get("sys_name") or "AI system", size="Large", weight="Bolder"),
-                        _text(f"Highest tier: {highest} · 🔴 At risk", spacing="Small"),
-                    ],
-                },
+    return highest, tiers, banned
+
+
+def _control_score(code, state, evidence):
+    """A control's score for this system (organisation-wide controls count once); None = n/a."""
+    system = "" if code in regulations.ORGANISATION_CONTROLS else state.get("sys_id", "")
+    status = evidence.get((code, system), {}).get("status")
+    return None if status == "na" else EVIDENCE_SCORE.get(status, 0.0)
+
+
+def _requirements(state, evidence):
+    """[(name, tier, [(title, ref, control, score)], law or None)] for each law, then ISO."""
+    traits = _system_traits(state)
+    _, tiers, _ = _system_tier(state)
+    rows = []
+    for law in _system_laws(state):
+        items = []
+        for refs, text, iso, *_ in regulations.obligations_for(law, traits):
+            control = regulations.ISO_TO_CONTROL.get(iso)
+            score = _control_score(control, state, evidence) if control else 0.0
+            items.append((text, refs, control, score))
+        # A banned use is banned under every law here, whatever the law's own tiers.
+        tier = regulations.TIERS[0] if _system_tier(state)[2] else tiers[law["code"]]
+        rows.append((law["name"], tier, items, law))
+    iso = []
+    for ref, name in regulations.ISO_42001:
+        controls = regulations.ISO_CONTROLS.get(ref, [])
+        scores = [_control_score(c, state, evidence) for c in controls]
+        counted = [x for x in scores if x is not None]
+        score = sum(counted) / len(counted) if counted else None
+        need = next(
+            (c for c, x in zip(controls, scores, strict=True) if x not in (None, 1.0)), None
+        )
+        iso.append((name, f"ISO/IEC 42001 {ref}", need, score))
+    rows.append((regulations.ISO_NAME, "Framework", iso, None))
+    return rows
+
+
+def _met(score):
+    return score is None or score >= 1.0
+
+
+def _score_of(items):
+    counted = [score for *_, score in items if score is not None]
+    return _percent(sum(counted), len(counted)) if counted else 100
+
+
+def _requirement(state, title, ref, control, score):
+    dot = "🟢" if _met(score) else ("🟡" if score else "⚪")
+    lines = [
+        _columns(
+            [
+                (
+                    "stretch",
+                    [_text(f"{dot} {title}", size="Small"), _hint(ref)],
+                ),
+                (
+                    "auto",
+                    [
+                        {
+                            "type": "ActionSet",
+                            "actions": [
+                                _go(
+                                    "Add evidence",
+                                    21,
+                                    state,
+                                    keep_inputs=False,
+                                    control=control,
+                                    scope="organisation"
+                                    if control in regulations.ORGANISATION_CONTROLS
+                                    else "system",
+                                )
+                            ],
+                        }
+                    ]
+                    if control and not _met(score)
+                    else [],
+                ),
             ],
-        },
-        _text(
-            f"Assessed against {count} law{'s' if count != 1 else ''} in its regions",
-            isSubtle=True,
+            spacing="Small",
+        )
+    ]
+    return lines
+
+
+def _review_words(state):
+    names = [p.get("name") for p in (_saved(state).get("team_setup") or {}).get("compliance", [])]
+    names = [n for n in names if n]
+    return (
+        f"sent to {' and '.join(names)} for review"
+        if names
+        else "posted in ISO42001 Dashboard for review"
+    )
+
+
+def system_assessment_card(state, error=None):
+    """Screen 20 (design 18): the system, assessed against every law in its regions."""
+    evidence = _evidence(state)
+    highest, _, banned = _system_tier(state)
+    rows = _requirements(state, evidence)
+    every = [item for *_, items, _ in rows for item in items]
+    still = sum(not _met(score) for *_, score in every)
+    percent = _score_of(every)
+    owner = _team_members(state).get(state.get("sys_owner")) or "You"
+    count = len(rows)
+    body = [
+        _hero(
+            "sys-2",
+            state.get("sys_name") or "AI system",
+            f"Matched to {count} law{'s' if count != 1 else ''} and frameworks · Owner: {owner}",
+        ),
+        _notice(state),
+        _box(
+            _columns(
+                [
+                    (
+                        "auto",
+                        [
+                            _text(
+                                f"{percent}%",
+                                size="ExtraLarge",
+                                weight="Bolder",
+                                color="Good" if percent >= 80 else "Attention",
+                            ),
+                            _hint("compliant"),
+                        ],
+                    ),
+                    (
+                        "stretch",
+                        [
+                            _text(_level(percent), weight="Bolder"),
+                            _text(
+                                f"{still} of {len(every)} requirements still need evidence."
+                                if still
+                                else "Every requirement has evidence.",
+                                size="Small",
+                                spacing="None",
+                            ),
+                            _text(
+                                f"Risk tier: {highest}",
+                                size="Small",
+                                weight="Bolder",
+                                color="Attention" if highest in HIGH_TIERS else "Default",
+                                spacing="Small",
+                            ),
+                        ],
+                    ),
+                ]
+            ),
             spacing="Medium",
         ),
     ]
-    if prohibited:
+    if banned:
         body.append(
-            _text(
-                f"⛔ Flagged: {', '.join(prohibited)}. Get legal advice before using this system.",
-                color="Attention",
+            _box(
+                _text(
+                    f"⛔ At least one law bans this use ({', '.join(banned)}). Speak to legal "
+                    f"before using it further. It has been {_review_words(state)}.",
+                    size="Small",
+                ),
+                style="attention",
                 spacing="Medium",
             )
         )
-    for law in laws:
-        obligations = regulations.obligations_for(law, traits)
+    elif highest == "High risk":
         body.append(
-            _assessment_block(
-                law["name"],
-                tiers[law["code"]],
-                [(refs, text) for refs, text, *_ in obligations],
+            _box(
+                _text(
+                    f"⚠️ This is a high-risk system, so it has been {_review_words(state)}.",
+                    size="Small",
+                ),
+                style="warning",
+                spacing="Medium",
             )
         )
-    body.append(_assessment_block(regulations.ISO_NAME, "Framework", regulations.ISO_42001))
+    for index, (name, tier, items, law) in enumerate(rows):
+        met = sum(_met(score) for *_, score in items)
+        if tier == regulations.TIERS[0]:
+            about = "This use is banned"
+        elif items:
+            about = f"{tier} · {_score_of(items)}% · {met} of {len(items)} requirements met"
+        else:
+            about = f"{tier} · No requirements right now"
+        open_first = [i for i in items if not _met(i[3])] + [i for i in items if _met(i[3])]
+        inside = []
+        for item in open_first[:REQUIREMENTS_SHOWN]:
+            inside += _requirement(state, *item)
+        if len(open_first) > REQUIREMENTS_SHOWN:
+            extra = []
+            for item in open_first[REQUIREMENTS_SHOWN:]:
+                extra += _requirement(state, *item)
+            inside += [
+                {
+                    "type": "ActionSet",
+                    "actions": [
+                        {
+                            "type": "Action.ToggleVisibility",
+                            "title": f"Show {len(extra)} more",
+                            "targetElements": [f"law-{index}-more"],
+                        }
+                    ],
+                },
+                {
+                    "type": "Container",
+                    "id": f"law-{index}-more",
+                    "isVisible": False,
+                    "items": extra,
+                },
+            ]
+        upcoming = _next_date(law) if law else None
+        if upcoming:
+            inside.append(_hint(f"From {_long_date(upcoming[0])}: {upcoming[1]}"))
+        if not inside:
+            inside.append(_hint("Nothing to do for this system right now."))
+        body += [
+            _toggle_row(name, about, f"law-{index}"),
+            {"type": "Container", "id": f"law-{index}", "isVisible": index == 0, "items": inside},
+        ]
     missing = [
         title.split(" ", 1)[1]
         for value, title in SYSTEM_REGIONS
@@ -2379,15 +2592,30 @@ def system_assessment_card(state, error=None):
                 spacing="Medium",
             )
         )
-    return _plain_card(
+    body += [
+        {
+            "type": "ActionSet",
+            "spacing": "Medium",
+            "actions": [
+                _go(
+                    "🧾 Record evidence",
+                    21,
+                    state,
+                    primary=True,
+                    keep_inputs=False,
+                    scope="system",
+                ),
+                _go("📊 Compliance report", 25, state, keep_inputs=False),
+            ],
+        },
+        _error(error),
+    ]
+    return _card(
         body,
         [
-            _go("🧾 Record evidence", 21, state, primary=True, keep_inputs=False, scope="system"),
+            _go("✏️ Edit answers", 19, state, keep_inputs=False, edit="1"),
             _go("🎯 Gaps", 24, state, keep_inputs=False),
-            _go("📊 Report", 25, state, keep_inputs=False),
         ],
-        error,
-        state,
     )
 
 
@@ -2417,20 +2645,70 @@ def next_actions_card(state, error=None):
     )
 
 
-def _save_system(tenant_id, state):
-    """Add the registered system to the workspace, or update it (same id)."""
+def _save_system(tenant_id, state, service_url=""):
+    """
+    Add the registered system to the workspace, or update it (same id). A high-risk or
+    banned use is marked for review once, and the review is posted in ISO42001 Dashboard.
+    """
     workspace = TeamsWorkspace.objects.filter(tenant_id=tenant_id).first()
     if not workspace:
         logger.warning("AI system registered for unknown tenant %s", tenant_id)
         return
+    saved = workspace.onboarding.get("systems", [])
+    before = next((s for s in saved if s.get("id") == state.get("sys_id")), {})
     system = {
         **{key.removeprefix("sys_"): state.get(key) for key in SYSTEM_FIELDS},
         "owner_name": _team_members(state).get(state.get("sys_owner"), ""),
-        "registered_by": _person(state),
-        "registered_at": _now(),
+        "registered_by": before.get("registered_by") or _person(state),
+        "registered_at": before.get("registered_at") or _now(),
+        "updated_at": _now(),
     }
-    systems = [s for s in workspace.onboarding.get("systems", []) if s.get("id") != system["id"]]
+    highest, _, _ = _system_tier(state)
+    review = before.get("review")
+    if highest in HIGH_TIERS and not review:
+        team = workspace.onboarding.get("team_setup") or {}
+        review = {
+            "status": "pending",
+            "tier": highest,
+            "sent_to": [p.get("name") for p in team.get("compliance", []) if p.get("name")],
+            "at": _now(),
+        }
+        _in_background(_post_review, service_url, tenant_id, _portable(state), highest)
+    if review:
+        system["review"] = review
+    systems = [s for s in saved if s.get("id") != system["id"]]
     _save(tenant_id, state, systems=[*systems, system])
+    _track(
+        tenant_id,
+        state,
+        first=("first_system_at",),
+        systems_count=len(systems) + 1,
+    )
+
+
+def _post_review(service_url, tenant_id, state, tier):
+    """Tell ISO42001 Dashboard that a high-risk (or banned) system needs a review."""
+    workspace = TeamsWorkspace.objects.filter(tenant_id=tenant_id).first()
+    if not (workspace and workspace.dashboard_channel_id and service_url):
+        return
+    who = (state.get("name") or "Someone").strip()
+    card = _card(
+        [
+            _text("🔎 **Review needed**", size="Medium"),
+            _text(
+                f"**{state.get('sys_name') or 'An AI system'}** was registered by {who} and "
+                f"assessed as **{tier.lower()}**. The compliance team should review it.",
+                spacing="Small",
+            ),
+        ],
+        [_go("🔎 Open assessment", 20, state, primary=True, keep_inputs=False)],
+    )
+    try:
+        bot_api.post_to_channel(
+            service_url, tenant_id, workspace.dashboard_channel_id, bot_api.card_activity(card)
+        )
+    except Exception:
+        logger.exception("Posting the review of %s failed", state.get("sys_id"))
 
 
 # --- evidence, tasks and the starter checklist (screens 21, 22, 23, 27) -----------------
@@ -2445,6 +2723,7 @@ EVIDENCE_STATUS = [
     ("na", "➖ Not applicable", "not applicable"),
 ]
 DONE_STATUS = {"implemented", "na"}
+EVIDENCE_STATUS_TITLES = [(value, title) for value, title, _ in EVIDENCE_STATUS]
 SCOPES = ("system", "organisation")
 MY_TASKS_SHOWN = 5
 
@@ -2516,15 +2795,14 @@ def _next_actions(state):
 
 
 def _start_evidence(state):
-    """Open the evidence form: the chosen control, with what was recorded before."""
+    """Open the evidence form: the chosen control (if any), with what was recorded before."""
     if state.get("ev_control") not in regulations.CONTROL:
-        first = next((a for a in _next_actions(state) if a["scope"] == "system"), None)
-        state["ev_control"] = first["code"] if first else regulations.CONTROLS[0][0]
+        state["ev_control"] = ""
     if state.get("ev_scope") not in SCOPES or not state.get("sys_id"):
         state["ev_scope"] = "system" if state.get("sys_id") else "organisation"
     before = _evidence(state).get((state["ev_control"], _evidence_for(state, state["ev_scope"])))
     before = before or {}
-    state["ev_status"] = before.get("status", "implemented")
+    state["ev_status"] = before.get("status", "")
     state["ev_link"] = before.get("link", "")
     state["ev_note"] = before.get("note", "")
     return state
@@ -2537,64 +2815,122 @@ def _evidence_subject(state):
 
 
 def record_evidence_card(state, error=None):
-    """Screen 21: record evidence for a control."""
+    """Screen 21 (design 19): record evidence for a control."""
     if "ev_status" not in state:
         _start_evidence(state)
     return _card(
         [
-            _form_title("Evidence"),
-            _text(f"For **{_evidence_subject(state)}**", spacing="Small"),
-            _label("🧩 Which control?"),
+            _hero(
+                "sys-3",
+                "Record evidence",
+                f"For {_evidence_subject(state)}.",
+            ),
+            _text(f"For **{_evidence_subject(state)}**", size="Small", spacing="Medium"),
+            _form_label("🧩 Which control? (required)"),
+            _hint("One piece of evidence counts towards every law that needs it"),
             _choice(
                 "ev_control",
                 [(code, f"{icon} {name}") for code, icon, name in regulations.CONTROLS],
-                state["ev_control"],
+                state.get("ev_control"),
+                placeholder="Select a control",
+                required="Select a control.",
             ),
-            _label("📍 Status"),
+            _form_label("📍 Status (required)"),
+            _hint("How far along you are"),
             _choice(
                 "ev_status",
                 [(value, title) for value, title, _ in EVIDENCE_STATUS],
-                state["ev_status"],
+                state.get("ev_status"),
+                style="expanded",
+                required="Select a status.",
             ),
-            _label("🔗 Link to the proof"),
+            _form_label("🔗 Link to the proof"),
+            _hint("A document, page or ticket your team can open"),
             _field("ev_link", state.get("ev_link", ""), placeholder="https://…", max_length=500),
-            _label("📝 Note"),
+            _form_label("📝 Note"),
+            _hint("Anything a reviewer should know"),
             _field("ev_note", state.get("ev_note", ""), multiline=True, max_length=1000),
             _error(error),
         ],
-        [_go("Save ✅", 22, state, primary=True)],
+        [_go("Save ✅", 22, state, primary=True, form="evidence")],
     )
 
 
 def evidence_saved_card(state, error=None):
-    """Screen 22: evidence saved (screen 35 when the control was marked not applicable)."""
-    icon, name = regulations.CONTROL.get(state.get("ev_control"), ("🧩", "Control"))
+    """Screen 22 (design 20): evidence saved (screen 35 when marked not applicable)."""
+    code = state.get("ev_control")
+    icon, name = regulations.CONTROL.get(code, ("🧩", "Control"))
     status = {value: words for value, _, words in EVIDENCE_STATUS}.get(state.get("ev_status"), "")
     mark = "➖" if state.get("ev_status") == "na" else "✅"
-    actions = [_go("📋 Next task", 23, state, primary=True, keep_inputs=False)]
+    next_up = next(iter(_next_actions(state)), None)
+    body = [
+        _hero(
+            "saved",
+            "Evidence saved",
+            f"{name} is {status} for {_evidence_subject(state)}.",
+        ),
+        _text(
+            f"{mark} {icon} **{name}** marked **{status}** for {_evidence_subject(state)}.",
+            spacing="Medium",
+        ),
+        _text(
+            "Saved. This task stays in My tasks until it is implemented or marked not applicable.",
+            isSubtle=True,
+            spacing="Small",
+        )
+        if state.get("ev_status") not in DONE_STATUS
+        else None,
+    ]
+    if state.get("ev_link"):
+        body.append(
+            {
+                "type": "ActionSet",
+                "actions": [
+                    {
+                        "type": "Action.OpenUrl",
+                        "title": "🔗 Open the proof",
+                        "url": state["ev_link"],
+                    }
+                ],
+            }
+        )
+    if state.get("ev_scope") == "system" and code in regulations.ORGANISATION_CONTROLS:
+        body.append(
+            _hint(
+                "This is usually an organisation-wide control. Your compliance team can record "
+                "it once for every system."
+            )
+        )
+    actions = []
+    if next_up:
+        body.append(
+            _box(
+                _lead("Up next"),
+                _text(
+                    f"{next_up['icon']} **{next_up['name']}** · {next_up['applies']}",
+                    size="Small",
+                ),
+                spacing="Medium",
+            )
+        )
+        actions.append(
+            _go(
+                "➡️ Next task",
+                21,
+                state,
+                primary=True,
+                keep_inputs=False,
+                control=next_up["code"],
+                scope=next_up["scope"],
+            )
+        )
+    actions.append(_go("📋 My tasks", 23, state, keep_inputs=False))
     if state.get("ev_scope") == "system":
         actions.append(_go("🔎 Open assessment", 20, state, keep_inputs=False))
     else:
         actions.append(_go("✅ Starter checklist", 27, state, keep_inputs=False))
-    return _card(
-        [
-            _text(
-                f"{mark} {icon} **{name}** marked **{status}** for {_evidence_subject(state)}.",
-                size="Medium",
-            ),
-            _text(
-                "Saved. This task stays in My tasks until it is implemented or marked not "
-                "applicable.",
-                isSubtle=True,
-                spacing="Small",
-            )
-            if state.get("ev_status") not in DONE_STATUS
-            else None,
-            _notice(state),
-            _error(error),
-        ],
-        actions,
-    )
+    body += [_notice(state), _error(error)]
+    return _card(body, actions)
 
 
 def _task_buttons(number, code, scope, state):
@@ -2739,6 +3075,7 @@ def _save_evidence(tenant_id, state):
         if (r.get("control"), r.get("system", "")) != key
     ]
     _save(tenant_id, state, evidence=[*records, record])
+    _track(tenant_id, state, first=("first_evidence_at",), evidence_count=len(records) + 1)
 
 
 # --- compliance report, ISO 42001 readiness, weekly digest (screens 25, 26, 31) ---------
@@ -3745,6 +4082,7 @@ MULTI_INPUTS = {
     "sys_regions": {value for value, _ in SYSTEM_REGIONS},
     "sys_decisions": {value for value, _ in DECISIONS},
     "sys_traits": {value for value, _ in TRAITS},
+    "sys_banned": PROHIBITED,
 }
 # People pickers: values must be members of the organisation's team.
 PEOPLE_INPUTS = {key for key, *_ in PEOPLE_GROUPS}
@@ -3831,6 +4169,8 @@ FORMS = {
     "policy": 7,
     "people": 11,
     "alerts": 12,
+    "system": 19,
+    "evidence": 21,
     "finish": 13,
     "checklist": 14,
     "section": 36,
@@ -3854,6 +4194,8 @@ FORM_INPUTS = {
         "other_tools",
     ),
     "people": ("compliance", "owners", "viewers"),
+    "system": ("sys_purpose", "sys_regions", "sys_decisions", "sys_traits", "sys_banned"),
+    "evidence": ("ev_link", "ev_note"),
 }
 
 
@@ -3926,8 +4268,11 @@ def _validate(state, data):
         19: [
             (not state.get("sys_name"), "Enter the system name."),
             (not state.get("sys_regions"), "Pick at least one region."),
+            (not state.get("sys_role"), "Select your role for this system."),
         ],
         21: [
+            (state.get("ev_control") not in regulations.CONTROL, "Select a control."),
+            (state.get("ev_status") not in dict(EVIDENCE_STATUS_TITLES), "Select a status."),
             (
                 bool(state.get("ev_link"))
                 and not state["ev_link"].startswith(("https://", "http://")),
@@ -4166,11 +4511,13 @@ def handle_action(activity):
             if target == 8:
                 _save_policy(tenant_id, state)
             source = _source_screen(data)
-            if target == 19 and source != 19:  # a "Register AI system" button: a new form
-                _new_system(state)
+            if target == 19 and source != 19 and not data.get("edit"):
+                _new_system(state)  # a "Register AI system" button: a new form
             if target == 20 and source == 19:
-                _save_system(tenant_id, state)
+                _save_system(tenant_id, state, activity.get("serviceUrl", ""))
             if target == 21 and source != 21:  # a "Record evidence" button: a fresh form
+                if not data.get("control"):
+                    state.pop("ev_control", None)
                 _start_evidence(state)
             if target == 22 and source == 21:
                 _save_evidence(tenant_id, state)
