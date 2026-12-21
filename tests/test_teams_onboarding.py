@@ -75,7 +75,7 @@ def screen_three():
     two = press(onboarding.first_card(), "Looks good, continue →")
     return press(
         two,
-        "Continue to Microsoft Teams",
+        "Continue to Microsoft Teams →",
         regions="cn,in",
         plan="pro",
         email="priya@contoso.com",
@@ -106,16 +106,52 @@ def test_screen_one_follows_the_welcome_card_design(client):
     hero = card["body"][0]
     assert hero["backgroundImage"]["url"].endswith("/api/v1/teams/art/hero.png")
     assert "Privacy first · ISO/IEC 42001 aligned" in texts(card)
-    assert texts(card).count("✓ Yes") == 3 and "✕ Never" in texts(card)
     pictures = re.findall(r"/api/v1/teams/art/([\w-]+)\.png", texts(card))
-    assert pictures == ["hero", "logo", "step-1", *(f"icon-{n}" for n in ICONS)]
+    assert pictures == [
+        "hero",
+        "logo",
+        "step-1",
+        "icon-channel",
+        "tag-yes",
+        "icon-post",
+        "tag-yes",
+        "icon-people",
+        "tag-yes",
+        "icon-private",
+        "tag-never",
+        "icon-admin",
+    ]
     for name in pictures:
         res = client.get(f"/api/v1/teams/art/{name}.png")
         assert res.status_code == 200 and res["Content-Type"] == "image/png"
     assert client.get("/api/v1/teams/art/missing.png").status_code == 404
 
 
-ICONS = ["channel", "post", "people", "private", "admin"]
+def test_screens_two_to_five_follow_the_designs(db, client):
+    def pictures(card):
+        return re.findall(r"/api/v1/teams/art/([\w-]+)\.png", texts(card))
+
+    two = screen_two(db)
+    assert pictures(two) == ["hero", "logo", "step-2", "icon-admin"]
+    three = screen_three()
+    assert pictures(three) == ["hero", "logo", "step-3", "num-1", "num-2"]
+    four = screen_four()
+    assert pictures(four)[:4] == ["hero", "logo", "step-4", "join"]
+    assert "IT WILL BE ABLE TO" in texts(four) and "Team name and description" in texts(four)
+    assert pictures(four).count("tag-yes") == 4 and pictures(four).count("tag-never") == 1
+    five = press(four, "Accept ✓")
+    assert pictures(five) == [
+        "hero-installed",
+        "logo",
+        "step-done",
+        "party",
+        "flow-1",
+        "flow-2",
+        "badge-pro",
+    ]
+    assert "HOW IT WORKS" in texts(five) and "**Pro trial: everything" in texts(five)
+    for name in {*pictures(two), *pictures(three), *pictures(four), *pictures(five)}:
+        assert client.get(f"/api/v1/teams/art/{name}.png").status_code == 200
 
 
 def test_full_flow_one_to_five_and_saves_answers(db):
@@ -123,12 +159,12 @@ def test_full_flow_one_to_five_and_saves_answers(db):
 
     two = screen_two(db)
     assert title(two) == "Where do you build, sell or use AI?"
-    assert "Pro trial" in texts(two) and "free for 14 days" not in texts(two)
+    assert "Pro trial · Everything, free for 14 days" in texts(two)
 
     three = screen_three()
     assert title(three) == "Try gaic.now as your team would"
     # No chat-app or regions questions on screen 3: only plan and organisation.
-    assert [b["id"] for b in three["body"] if "id" in b] == ["plan", "org", "agree"]
+    assert re.findall(r'"id": "(\w+)"', texts(three)) == ["plan", "org", "agree"]
     assert "Where does your team chat?" not in texts(three)
     assert "Where do you build" not in texts(three)
 
@@ -136,12 +172,12 @@ def test_full_flow_one_to_five_and_saves_answers(db):
     assert title(four) == "gaic.now is asking to join Northwind Group"
     assert TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding == {}  # nothing saved yet
 
-    five = press(four, "Accept")
+    five = press(four, "Accept ✓")
     assert title(five) == "gaic.now is installed"
     assert "Hi **Priya Sharma**!" in texts(five)
     assert "CN China, IN India" in texts(five)
     assert "Pro trial" in texts(five)
-    assert buttons(five) == ["🚀 Start", "⏩ Use defaults"]
+    assert buttons(five) == ["⏩ Use defaults", "🚀 Start"]
 
     saved = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding
     signup = saved["signup"]
@@ -153,11 +189,11 @@ def test_full_flow_one_to_five_and_saves_answers(db):
 
 def test_screen_two_needs_a_region_and_the_terms(db):
     two = screen_two(db)
-    again = press(two, "Continue to Microsoft Teams", regions="", plan="free", agree="true")
+    again = press(two, "Continue to Microsoft Teams →", regions="", plan="free", agree="true")
     assert title(again) == "Where do you build, sell or use AI?"
     assert "Pick at least one region." in texts(again)
 
-    again = press(two, "Continue to Microsoft Teams", regions="eu", plan="free", agree="false")
+    again = press(two, "Continue to Microsoft Teams →", regions="eu", plan="free", agree="false")
     assert "Please accept the terms to continue." in texts(again)
 
     picker = next(b for b in two["body"] if b.get("id") == "regions")
@@ -166,7 +202,7 @@ def test_screen_two_needs_a_region_and_the_terms(db):
 
 def test_screen_two_without_regions_stays_on_screen_two(db):
     # Teams leaves an empty multi-select out of the data it sends.
-    again = press(screen_two(db), "Continue to Microsoft Teams", plan="free", agree="true")
+    again = press(screen_two(db), "Continue to Microsoft Teams →", plan="free", agree="true")
     assert title(again) == "Where do you build, sell or use AI?"
     assert "Pick at least one region." in texts(again)
 
@@ -209,7 +245,7 @@ def value_of(card, input_id):
 
 
 def test_start_opens_setup_one_prefilled_from_sign_up(db):
-    six = press(press(screen_four(), "Accept"), "🚀 Start")
+    six = press(press(screen_four(), "Accept ✓"), "🚀 Start")
     assert "setup · 1 of 2" in texts(six)
     assert value_of(six, "org") == "Northwind Group"
     assert value_of(six, "regions") == "cn,in"
@@ -219,7 +255,7 @@ def test_start_opens_setup_one_prefilled_from_sign_up(db):
 
 
 def setup_two():
-    six = press(press(screen_four(), "Accept"), "🚀 Start")
+    six = press(press(screen_four(), "Accept ✓"), "🚀 Start")
     return press(
         six,
         "Next ➡️",
@@ -288,7 +324,7 @@ def test_policy_needs_an_owner_and_something_to_cover(db):
 
 def test_use_defaults_skips_the_forms(db):
     TeamsWorkspace.objects.create(tenant_id=TENANT, team_id="team-1", status="ready")
-    eight = press(press(screen_four(), "Accept"), "⏩ Use defaults")
+    eight = press(press(screen_four(), "Accept ✓"), "⏩ Use defaults")
     assert title(eight) == "Your policy is written. Pro makes it happen."
 
     saved = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding
@@ -326,7 +362,7 @@ def team(db):
 
 
 def policy_written():
-    return press(press(screen_four(), "Accept"), "⏩ Use defaults")
+    return press(press(screen_four(), "Accept ✓"), "⏩ Use defaults")
 
 
 def trial_started():
@@ -474,7 +510,7 @@ def test_people_fall_back_to_just_you_when_graph_fails(db):
 def test_unknown_regions_are_ignored(db):
     three = press(
         screen_two(db),
-        "Continue to Microsoft Teams",
+        "Continue to Microsoft Teams →",
         regions="cn,xx,<script>",
         plan="free",
         agree="true",

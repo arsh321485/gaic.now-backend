@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Step 4 of 5 · gaic.now is asking to join Secure IT Lab</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --page:#f0f0f3; --chat:#f5f5f5; --card:#ffffff; --line:#e6e8ec;
+    --ink:#1b1f24; --muted:#5f6670; --soft:#f6f8f9;
+    --brand:#04261b; --brand2:#0a4a38; --mint:#3dffc0; --mint-ink:#0b7a55;
+    --teams:#5b5fc7; --teams-hover:#4f52b2;
+    --no:#c4314b; --no-bg:#fdf3f4; --no-line:#f6d3d9;
+    --shadow:0 1px 2px rgba(16,24,40,.06),0 8px 24px rgba(16,24,40,.08);
+  }
+  [data-theme="dark"]{
+    --page:#1a1a1a; --chat:#1f1f1f; --card:#292929; --line:#3a3a3a;
+    --ink:#f3f3f3; --muted:#adadad; --soft:#303030;
+    --mint-ink:#3dffc0; --teams:#7f85f5; --teams-hover:#9299f7;
+    --no:#ff8c97; --no-bg:#3a2226; --no-line:#5a2f36;
+    --shadow:0 1px 2px rgba(0,0,0,.3),0 8px 24px rgba(0,0,0,.35);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{font-family:Inter,"Segoe UI",system-ui,sans-serif;background:var(--page);color:var(--ink);
+       -webkit-font-smoothing:antialiased;transition:background .2s,color .2s}
+
+  /* ---------- Teams chat frame ---------- */
+  .app{max-width:860px;margin:0 auto;min-height:100vh;display:flex;flex-direction:column;background:var(--chat)}
+  .topbar{display:flex;align-items:center;gap:12px;padding:12px 20px;background:var(--card);border-bottom:1px solid var(--line)}
+  .topbar .av{width:32px;height:32px;border-radius:8px}
+  .topbar b{font-size:15px}
+  .topbar small{display:block;color:var(--muted);font-size:12px}
+  .topbar .sp{flex:1}
+  .theme{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px;padding:6px 10px;font:500 13px Inter,sans-serif;cursor:pointer;display:flex;gap:6px;align-items:center}
+  .theme svg{width:16px;height:16px}
+  .thread{padding:28px 20px 40px;display:flex;gap:12px}
+  .msg{flex:1;min-width:0}
+  .meta{font-size:12px;color:var(--muted);margin:2px 0 8px}
+  .meta b{color:var(--ink);font-weight:600;margin-right:6px}
+  .meta .app-tag{display:inline-block;font-size:10px;font-weight:700;letter-spacing:.4px;padding:1px 5px;border-radius:4px;background:var(--soft);border:1px solid var(--line);margin-right:6px}
+
+  /* ---------- gaic.now wordmark ---------- */
+  .gn{font-family:Outfit,Inter,sans-serif;font-weight:800;letter-spacing:-.01em;white-space:nowrap}
+  .gn i{font-style:normal;color:var(--mint)}
+  .gn-chip{display:inline-block;background:var(--brand);color:#fff;border-radius:.34em;padding:0 .28em;line-height:1.35;font-size:.95em}
+
+  /* ---------- Card ---------- */
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);overflow:hidden;max-width:640px}
+
+  .hero{position:relative;padding:22px 24px 20px;color:#fff;overflow:hidden;
+    background:
+      radial-gradient(420px 220px at 105% -10%,rgba(61,255,192,.30),transparent 60%),
+      radial-gradient(360px 200px at -10% 130%,rgba(91,95,199,.35),transparent 60%),
+      linear-gradient(135deg,var(--brand) 0%,#06382a 55%,var(--brand2) 100%)}
+  .hero::before{content:"";position:absolute;inset:0;
+    background-image:linear-gradient(rgba(255,255,255,.05) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.05) 1px,transparent 1px);
+    background-size:28px 28px;-webkit-mask:linear-gradient(90deg,transparent 25%,#000);mask:linear-gradient(90deg,transparent 25%,#000)}
+  .hero>*{position:relative}
+  .hero-top{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+  .logo{display:flex;align-items:center;gap:10px}
+  .mark{width:36px;height:36px;border-radius:10px;background:var(--mint);color:var(--brand);display:grid;place-items:center;
+        font:800 19px Outfit,sans-serif;box-shadow:0 6px 18px rgba(61,255,192,.35)}
+  .logo .gn{font-size:22px;color:#fff}
+  .steps{text-align:right}
+  .steps .l{font-size:11px;font-weight:700;letter-spacing:2px;text-transform:uppercase;color:#b9e9d8}
+  .bar{display:flex;gap:5px;margin-top:7px}
+  .bar i{width:30px;height:6px;border-radius:4px;background:rgba(255,255,255,.18)}
+  .bar i.on{background:var(--mint);box-shadow:0 0 10px rgba(61,255,192,.6)}
+  .hero h1{font:700 23px/1.25 Outfit,Inter,sans-serif;margin:18px 0 6px;letter-spacing:-.01em}
+  .hero h1 .gn{color:#fff}
+  .hero p{margin:0;color:#cfeee2;font-size:14px}
+  .pill{display:inline-flex;align-items:center;gap:7px;margin-top:14px;padding:5px 11px;border-radius:999px;
+        background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.18);font-size:12px;color:#e6fff6}
+  .pill svg{width:14px;height:14px}
+
+  .body{padding:18px 20px 6px}
+  .perm{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+  .perm li{display:flex;align-items:center;gap:14px;padding:12px 14px;border-radius:10px;background:var(--soft);
+           border:1px solid transparent;transition:border-color .15s,transform .15s}
+  .perm li:hover{border-color:var(--line);transform:translateY(-1px)}
+  .ic{flex:none;width:40px;height:40px;border-radius:11px;display:grid;place-items:center;color:#fff;
+      box-shadow:inset 0 0 0 1px rgba(255,255,255,.18),0 4px 10px rgba(0,0,0,.12)}
+  .ic svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+  .ic.c1{background:linear-gradient(135deg,#12b886,#087f5b)}
+  .ic.c2{background:linear-gradient(135deg,#4c6ef5,#364fc7)}
+  .ic.c3{background:linear-gradient(135deg,#f59f00,#d9480f)}
+  .ic.c4{background:linear-gradient(135deg,#e03131,#a61e4d)}
+  .txt{flex:1;min-width:0}
+  .txt b{display:block;font-size:14px;font-weight:600}
+  .txt small{display:block;color:var(--muted);font-size:12.5px;margin-top:2px;line-height:1.4}
+  .tag{flex:none;display:inline-flex;align-items:center;gap:4px;font-size:11.5px;font-weight:700;padding:3px 9px;border-radius:999px;
+       color:var(--mint-ink);background:rgba(61,255,192,.14)}
+  .tag svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+  .perm li.no{background:var(--no-bg);border-color:var(--no-line)}
+  .perm li.no b{color:var(--no)}
+  .perm li.no .tag{color:var(--no);background:rgba(196,49,75,.12)}
+
+  .admin{display:flex;align-items:center;gap:12px;margin:16px 0 0;padding:14px 2px 2px;border-top:1px solid var(--line);
+         color:inherit;text-decoration:none}
+  .admin .ic{width:30px;height:30px;border-radius:8px;background:linear-gradient(135deg,#7048e8,#5f3dc4)}
+  .admin .ic svg{width:15px;height:15px}
+  .admin span{font-size:12.5px;color:var(--muted)}
+  .admin span em{display:block;font-style:normal;font-weight:600;color:var(--teams)}
+  .admin:hover em{text-decoration:underline}
+
+  .actions{display:flex;gap:8px;padding:16px 20px 20px;flex-wrap:wrap}
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:34px;padding:0 16px;border-radius:6px;
+       font:600 14px Inter,"Segoe UI",sans-serif;text-decoration:none;cursor:pointer;border:1px solid var(--line);
+       background:var(--card);color:var(--ink);transition:background .15s,border-color .15s}
+  .btn:hover{background:var(--soft)}
+  .btn.primary{background:var(--teams);border-color:var(--teams);color:#fff}
+  .btn.primary:hover{background:var(--teams-hover)}
+  .btn svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  .btn:focus-visible,.admin:focus-visible,.theme:focus-visible{outline:2px solid var(--teams);outline-offset:2px}
+
+
+  /* ---------- Join visual ---------- */
+  .join{display:flex;align-items:center;gap:10px;margin-top:18px}
+  .join .t{width:40px;height:40px;border-radius:11px;display:grid;place-items:center;font:800 15px Outfit,Inter,sans-serif}
+  .join .t.g{background:var(--mint);color:var(--brand);box-shadow:0 6px 18px rgba(61,255,192,.35)}
+  .join .t.team{background:linear-gradient(135deg,#7f85f5,#5b5fc7);color:#fff;box-shadow:0 6px 18px rgba(91,95,199,.4)}
+  .join .link{display:flex;align-items:center;gap:4px}
+  .join .link i{width:5px;height:5px;border-radius:50%;background:rgba(255,255,255,.35)}
+  .join .link i:nth-child(2){background:var(--mint)}
+  .join .link svg{width:18px;height:18px;fill:none;stroke:var(--mint);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+  .join .who{font-size:12.5px;color:#cfeee2;line-height:1.35;margin-left:4px}
+  .join .who b{display:block;color:#fff;font-size:13.5px}
+  .lead{font-size:13px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.8px;margin:2px 0 10px}
+  .perm.compact li{padding:10px 14px}
+  .perm.compact .ic{width:34px;height:34px;border-radius:10px}
+  .perm.compact .ic svg{width:17px;height:17px}
+  .ic.c5{background:linear-gradient(135deg,#7048e8,#5f3dc4)}
+  .safe{display:flex;align-items:center;gap:14px;margin-top:14px;padding:12px 14px;border-radius:10px;background:var(--no-bg);border:1px solid var(--no-line)}
+  .safe b{display:block;font-size:14px;color:var(--no)}
+  .safe small{display:block;font-size:12.5px;color:var(--muted);margin-top:2px}
+  .note{display:flex;gap:8px;align-items:center;margin-top:14px;padding-top:14px;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
+  .note svg{flex:none;width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+
+  @media (max-width:520px){
+    .thread{padding:16px 10px}
+    .thread>.av{display:none}
+    .hero{padding:18px}
+    .hero h1{font-size:20px}
+    .tag .w{display:none}
+    .steps{text-align:left;width:100%}
+    .actions .btn{flex:1 1 100%}
+  }
+</style>
+</head>
+<body data-theme="light">
+<div class="app">
+  <header class="topbar">
+    <svg class="av" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#04261b"/><text x="16" y="22" text-anchor="middle" font-family="Outfit,Inter,sans-serif" font-weight="800" font-size="17" fill="#3dffc0">g</text></svg>
+    <div><b>gaic.now</b><small>App · Chat</small></div>
+    <div class="sp"></div>
+    <button class="theme" id="theme" type="button" aria-label="Switch light or dark theme">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z"/></svg><span>Dark</span>
+    </button>
+  </header>
+
+  <main class="thread">
+    <svg class="av" width="32" height="32" viewBox="0 0 32 32" aria-hidden="true" style="flex:none"><rect width="32" height="32" rx="8" fill="#04261b"/><text x="16" y="22" text-anchor="middle" font-family="Outfit,Inter,sans-serif" font-weight="800" font-size="17" fill="#3dffc0">g</text></svg>
+    <div class="msg">
+      <div class="meta"><b>gaic.now</b><span class="app-tag">APP</span>Just now</div>
+
+      <article class="card" role="dialog" aria-labelledby="title">
+        <section class="hero">
+          <div class="hero-top">
+            <div class="logo"><span class="mark">g</span><span class="gn">g<i>ai</i>c.now</span></div>
+            <div class="steps" aria-label="Step 4 of 5">
+              <div class="l">Step 4 of 5</div>
+              <div class="bar" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i></div>
+            </div>
+          </div>
+          <h1 id="title"><span class="gn">g<i>ai</i>c.now</span> is asking to join Secure IT Lab</h1>
+          <p>Review what it can do, then accept to add it to your team.</p>
+          <div class="join" aria-hidden="true">
+            <span class="t g">g</span>
+            <span class="link"><i></i><i></i><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+            <span class="t team">SL</span>
+            <span class="who"><b>Secure IT Lab</b>Microsoft Teams · Team</span>
+          </div>
+        </section>
+
+        <section class="body">
+          <div class="lead">It will be able to</div>
+          <ul class="perm compact">
+            <li>
+              <span class="ic c2"><svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 1112 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 003.4 0"/></svg></span>
+              <span class="txt"><b>Send you messages and notifications as a bot</b><small>Setup steps, reminders and alerts arrive in chat</small></span>
+              <span class="tag"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span class="w">Yes</span></span>
+            </li>
+            <li>
+              <span class="ic c1"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M8 13h3M8 16h7"/></svg></span>
+              <span class="txt"><b>Create the GAIC Dashboard channel</b><small>In the team you add it to</small></span>
+              <span class="tag"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span class="w">Yes</span></span>
+            </li>
+            <li>
+              <span class="ic c3"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0113 0M16 4.6a3.5 3.5 0 010 6.8M18 14.2a6 6 0 013.5 5.8"/></svg></span>
+              <span class="txt"><b>Read the names of people you pick in forms</b><small>Only the people you choose, nobody else</small></span>
+              <span class="tag"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span class="w">Yes</span></span>
+            </li>
+            <li>
+              <span class="ic c5"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="9" cy="12" r="2.5"/><path d="M14 10h4M14 14h3"/></svg></span>
+              <span class="txt"><b>Read the basic profile of the team</b><small>Team name and description</small></span>
+              <span class="tag"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span class="w">Yes</span></span>
+            </li>
+          </ul>
+
+          <div class="safe">
+            <span class="ic c4"><svg viewBox="0 0 24 24"><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8.3-7.5 9.5-4.3-1.2-7.5-4.9-7.5-9.5V6z"/><path d="M8.6 15.4l6.8-6.8"/></svg></span>
+            <span class="txt"><b>It will not be able to read your channels or messages</b><small>Only what is sent to <span class="gn gn-chip">g<i>ai</i>c.now</span> or pressed on its cards</small></span>
+            <span class="tag" style="color:var(--no);background:rgba(196,49,75,.12)"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg><span class="w">Never</span></span>
+          </div>
+
+          <div class="note">
+            <svg viewBox="0 0 24 24"><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8.3-7.5 9.5-4.3-1.2-7.5-4.9-7.5-9.5V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>
+            Privacy first · ISO/IEC 42001 aligned
+          </div>
+        </section>
+
+        <footer class="actions">
+          <a class="btn" href="03-try-signup.html"><svg viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>Back</a>
+          <a class="btn primary" href="05-installed-card.html">Accept
+            <svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></a>
+        </footer>
+      </article>
+    </div>
+  </main>
+</div>
+<script>
+  const b = document.getElementById('theme');
+  const set = t => { document.body.dataset.theme = t; b.querySelector('span').textContent = t === 'dark' ? 'Light' : 'Dark'; };
+  if (matchMedia('(prefers-color-scheme: dark)').matches) set('dark');
+  b.onclick = () => set(document.body.dataset.theme === 'dark' ? 'light' : 'dark');
+</script>
+</body>
+</html>

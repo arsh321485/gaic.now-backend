@@ -62,14 +62,6 @@ def _title(text):
     return _text(text, size="Large", weight="Bolder")
 
 
-def _subtitle(text):
-    return _text(text, isSubtle=True, spacing="Small")
-
-
-def _step(number):
-    return _text(f"Step {number} of 5", size="Small", isSubtle=True, weight="Bolder")
-
-
 def _label(text, number=None):
     prefix = f"**{number}**  " if number else ""
     return _text(f"{prefix}{text}", weight="Bolder", spacing="Medium")
@@ -167,7 +159,7 @@ def _plan_input(state, detailed=False):
         "Pro · 14-day trial · Everything: AI system register, every law in every region, "
         "evidence, reviews, alerts, reports and ISO 42001 readiness."
         if detailed
-        else "Pro trial"
+        else "Pro trial · Everything, free for 14 days"
     )
     return {
         "type": "Input.ChoiceSet",
@@ -191,16 +183,6 @@ def _agree_input(text):
     }
 
 
-def _admin_note():
-    return _text(
-        "Your organisation only lets admins add apps? "
-        f"[Get a ready-made request for them.]({settings.FRONTEND_URL})",
-        size="Small",
-        isSubtle=True,
-        spacing="Medium",
-    )
-
-
 # --- the five screens -------------------------------------------------------------------
 
 
@@ -213,12 +195,32 @@ def _image(name, width, alt="", **extra):
     return {"type": "Image", "url": _art(name), "width": width, "altText": alt, **extra}
 
 
-def _hero(step, title, subtitle, note=None):
-    """The dark gaic.now banner: logo, step bar, heading."""
+def _hero(step, title, subtitle, *below, icon=None, background="hero"):
+    """The dark gaic.now banner: logo, step bar (or "Installed"), heading, then `below`."""
+    heading = _text(title, size="Large", weight="Bolder", color="Light", spacing="Large")
+    if icon:
+        heading = {
+            "type": "ColumnSet",
+            "spacing": "Large",
+            "columns": [
+                {"type": "Column", "width": "auto", "items": [_image(icon, "46px")]},
+                {
+                    "type": "Column",
+                    "width": "stretch",
+                    "verticalContentAlignment": "Center",
+                    "items": [{**heading, "spacing": "None"}],
+                },
+            ],
+        }
+    progress = (
+        _image("step-done", "180px", "Installed")
+        if step == "done"
+        else _image(f"step-{step}", "180px", f"Step {step} of 5")
+    )
     return {
         "type": "Container",
         "bleed": True,
-        "backgroundImage": {"url": _art("hero"), "fillMode": "Cover"},
+        "backgroundImage": {"url": _art(background), "fillMode": "Cover"},
         "items": [
             {
                 "type": "ColumnSet",
@@ -229,22 +231,25 @@ def _hero(step, title, subtitle, note=None):
                         "verticalContentAlignment": "Center",
                         "items": [_image("logo", "150px", "gaic.now")],
                     },
-                    {
-                        "type": "Column",
-                        "width": "auto",
-                        "items": [_image(f"step-{step}", "180px", f"Step {step} of 5")],
-                    },
+                    {"type": "Column", "width": "auto", "items": [progress]},
                 ],
             },
-            _text(title, size="Large", weight="Bolder", color="Light", spacing="Large"),
+            heading,
             _text(subtitle, color="Light", isSubtle=True, spacing="Small"),
-            _text(note, size="Small", color="Light", spacing="Medium") if note else None,
+            *below,
         ],
     }
 
 
-def _permission(icon, title, detail, allowed=True):
-    """One line of screen 1: icon, what it means, and a Yes / Never tag."""
+def _hero_note(text):
+    return _text(text, size="Small", color="Light", spacing="Medium")
+
+
+PRIVACY_NOTE = "🛡️ Privacy first · ISO/IEC 42001 aligned"
+
+
+def _permission(icon, title, detail, allowed=True, size="40px"):
+    """One line of screens 1 and 4: icon, what it means, and a Yes / Never tag."""
     color = "Default" if allowed else "Attention"
     return {
         "type": "Container",
@@ -259,7 +264,7 @@ def _permission(icon, title, detail, allowed=True):
                         "type": "Column",
                         "width": "auto",
                         "verticalContentAlignment": "Center",
-                        "items": [_image(icon, "40px")],
+                        "items": [_image(icon, size)],
                     },
                     {
                         "type": "Column",
@@ -275,12 +280,9 @@ def _permission(icon, title, detail, allowed=True):
                         "width": "auto",
                         "verticalContentAlignment": "Center",
                         "items": [
-                            _text(
-                                "✓ Yes" if allowed else "✕ Never",
-                                size="Small",
-                                weight="Bolder",
-                                color="Good" if allowed else "Attention",
-                            )
+                            _image("tag-yes", "54px", "Yes")
+                            if allowed
+                            else _image("tag-never", "70px", "Never")
                         ],
                     },
                 ],
@@ -297,7 +299,7 @@ def permissions_card(state, error=None):
                 1,
                 "What gaic.now will be able to do",
                 "In plain words, before Microsoft Teams asks you to approve.",
-                "🛡️ Privacy first · ISO/IEC 42001 aligned",
+                _hero_note(PRIVACY_NOTE),
             ),
             _permission(
                 "icon-channel",
@@ -321,55 +323,90 @@ def permissions_card(state, error=None):
                 allowed=False,
             ),
             _error(error),
-            {
-                "type": "ColumnSet",
-                "separator": True,
-                "spacing": "Large",
-                "columns": [
-                    {
-                        "type": "Column",
-                        "width": "auto",
-                        "verticalContentAlignment": "Center",
-                        "items": [_image("icon-admin", "30px")],
-                    },
-                    {
-                        "type": "Column",
-                        "width": "stretch",
-                        "items": [
-                            _text(
-                                "Your organisation only lets admins add apps?",
-                                size="Small",
-                                isSubtle=True,
-                            ),
-                            _text(
-                                f"[Get a ready-made request for them →]({settings.FRONTEND_URL})",
-                                size="Small",
-                                weight="Bolder",
-                                spacing="None",
-                            ),
-                        ],
-                    },
-                ],
-            },
+            _admin_row(),
         ],
         [_go("Looks good, continue →", 2, state, primary=True)],
     )
 
 
+def _admin_row():
+    """For organisations where only admins may add apps (screens 1 and 2)."""
+    return _columns(
+        [
+            ("auto", [_image("icon-admin", "30px")]),
+            (
+                "stretch",
+                [
+                    _text(
+                        "Your organisation only lets admins add apps?", size="Small", isSubtle=True
+                    ),
+                    _text(
+                        f"[Get a ready-made request for them →]({settings.FRONTEND_URL})",
+                        size="Small",
+                        weight="Bolder",
+                        spacing="None",
+                    ),
+                ],
+            ),
+        ],
+        separator=True,
+        spacing="Large",
+    )
+
+
+def _columns(columns, **extra):
+    """A ColumnSet from (width, items) pairs, each column centred vertically."""
+    return {
+        "type": "ColumnSet",
+        "columns": [
+            {"type": "Column", "width": width, "verticalContentAlignment": "Center", "items": items}
+            for width, items in columns
+        ],
+        **extra,
+    }
+
+
+def _box(*items, style="emphasis", **extra):
+    """A rounded, shaded box (the design's soft panels)."""
+    return {
+        "type": "Container",
+        "style": style,
+        "roundedCorners": True,
+        "items": list(items),
+        **extra,
+    }
+
+
+def _field(label, number=None):
+    """A form label; numbered fields get the design's purple number."""
+    text = _text(label, weight="Bolder")
+    if not number:
+        return {**text, "spacing": "Large"}
+    return _columns(
+        [("auto", [_image(f"num-{number}", "22px", str(number))]), ("stretch", [text])],
+        spacing="Large",
+    )
+
+
+def _lead(text):
+    return _text(text.upper(), size="Small", weight="Bolder", isSubtle=True, spacing="Medium")
+
+
 def regions_plan_card(state, error=None):
-    """Screen 2: where do you build, sell or use AI?"""
+    """Screen 2: where do you build, sell or use AI? (files/ms team/regions-plan-card.html)"""
     return _card(
         [
-            _step(2),
-            _title("Where do you build, sell or use AI?"),
-            _subtitle(
-                "gaic.now tracks the laws for every region you pick. You can change this later."
+            _hero(
+                2,
+                "Where do you build, sell or use AI?",
+                "gaic.now tracks the laws for every region you pick. You can change this later.",
+                _hero_note(PRIVACY_NOTE),
             ),
-            _label("Regions"),
+            _field("🌐 Regions"),
             _regions_input(state),
-            _label("Plan"),
-            _plan_input(state),
-            _label("Work email (optional, for your setup receipt)"),
+            _field("Plan"),
+            _box(_plan_input(state), spacing="Small"),
+            _field("✉️ Work email (optional, for your setup receipt)"),
             {
                 "type": "Input.Text",
                 "id": "email",
@@ -377,43 +414,50 @@ def regions_plan_card(state, error=None):
                 "placeholder": "you@company.com",
                 "value": state.get("email", ""),
             },
-            _agree_input(
-                "I agree to the terms and privacy notice, and I understand gaic.now "
-                "is not legal advice."
+            _box(
+                _agree_input(
+                    "I agree to the terms and privacy notice, and I understand gaic.now "
+                    "is not legal advice."
+                ),
+                spacing="Large",
             ),
             _error(error),
-            _admin_note(),
+            _admin_row(),
         ],
-        [_go("Continue to Microsoft Teams", 3, state, primary=True)],
+        [_go("Continue to Microsoft Teams →", 3, state, primary=True)],
     )
 
 
 def signup_card(state, error=None):
-    """Screen 3: try gaic.now as your team would."""
+    """Screen 3: try gaic.now as your team would (files/ms team/signup-card.html)."""
     return _card(
         [
-            _step(3),
-            _title("Try gaic.now as your team would"),
-            _subtitle(
+            _hero(
+                3,
+                "Try gaic.now as your team would",
                 "Sign up, then press buttons in your Microsoft Teams workspace. "
-                "gaic.now never reads your messages."
+                "gaic.now never reads your messages.",
+                _hero_note(PRIVACY_NOTE),
             ),
             # The chat app is Microsoft Teams here, and the regions come from screen 2.
-            _label("Pick a plan", 1),
-            _plan_input(state, detailed=True),
-            _label("Organisation name (required)", 2),
+            _field("Pick a plan", 1),
+            _box(_plan_input(state, detailed=True), spacing="Small"),
+            _field("Organisation name (required)", 2),
             {
                 "type": "Input.Text",
                 "id": "org",
                 "maxLength": 60,
-                "placeholder": "Your organisation",
+                "placeholder": "🏢 Your organisation",
                 "value": state.get("org", ""),
                 "isRequired": True,
                 "errorMessage": "Enter your organisation name.",
             },
-            _agree_input(
-                "I agree to the terms and privacy notice. gaic.now stores only your choices, "
-                "user ids and the answers you give it. It never reads your messages."
+            _box(
+                _agree_input(
+                    "I agree to the terms and privacy notice. gaic.now stores only your "
+                    "choices, user ids and the answers you give it. It never reads your messages."
+                ),
+                spacing="Large",
             ),
             _error(error),
         ],
@@ -422,101 +466,178 @@ def signup_card(state, error=None):
 
 
 def consent_card(state, error=None):
-    """Screen 4: Teams permission screen."""
-    bullets = "\n".join(
-        f"- {line}"
-        for line in [
-            "Send you messages and notifications as a bot",
-            "Create the GAIC Dashboard channel in the team you add it to",
-            "Read the names of people you pick in forms",
-            "Read the basic profile of the team",
-        ]
+    """Screen 4: Teams permission screen (files/ms team/consent-card.html)."""
+    org = state.get("org") or "your organisation"
+    joining = _columns(
+        [
+            ("auto", [_image("join", "128px", f"gaic.now joins {org}")]),
+            (
+                "stretch",
+                [
+                    _text(f"**{org}**", color="Light"),
+                    _text(
+                        "Microsoft Teams · Team",
+                        size="Small",
+                        color="Light",
+                        isSubtle=True,
+                        spacing="None",
+                    ),
+                ],
+            ),
+        ],
+        spacing="Large",
     )
     return _card(
         [
-            _step(4),
-            _title(f"gaic.now is asking to join {state.get('org') or 'your organisation'}"),
-            _text("It will be able to:", spacing="Medium"),
-            _text(bullets, spacing="Small"),
-            _text(
-                "It will not be able to read your channels or messages.",
-                isSubtle=True,
-                spacing="Medium",
+            _hero(
+                4,
+                f"gaic.now is asking to join {org}",
+                "Review what it can do, then accept to add it to your team.",
+                joining,
             ),
+            _lead("It will be able to"),
+            _permission(
+                "icon-bell",
+                "Send you messages and notifications as a bot",
+                "Setup steps, reminders and alerts arrive in chat",
+                size="34px",
+            ),
+            _permission(
+                "icon-channel",
+                "Create the GAIC Dashboard channel",
+                "In the team you add it to",
+                size="34px",
+            ),
+            _permission(
+                "icon-people",
+                "Read the names of people you pick in forms",
+                "Only the people you choose, nobody else",
+                size="34px",
+            ),
+            _permission(
+                "icon-profile",
+                "Read the basic profile of the team",
+                "Team name and description",
+                size="34px",
+            ),
+            {
+                **_permission(
+                    "icon-private",
+                    "It will not be able to read your channels or messages",
+                    "Only what is sent to gaic.now or pressed on its cards",
+                    allowed=False,
+                ),
+                "spacing": "Medium",
+            },
             _error(error),
+            _text(PRIVACY_NOTE, size="Small", isSubtle=True, separator=True, spacing="Large"),
         ],
-        [_go("Accept", 5, state, primary=True)],
+        [_go("Accept ✓", 5, state, primary=True)],
+    )
+
+
+def _flow_step(number, title, detail):
+    return _box(
+        _columns(
+            [
+                ("auto", [_image(f"flow-{number}", "28px", str(number))]),
+                (
+                    "stretch",
+                    [
+                        _text(title, weight="Bolder"),
+                        _text(detail, size="Small", isSubtle=True, spacing="None"),
+                    ],
+                ),
+            ]
+        )
     )
 
 
 def installed_card(state, error=None):
-    """Screen 5: gaic.now is installed."""
+    """Screen 5: gaic.now is installed (files/ms team/installed-card.html)."""
     regions = ", ".join(REGION_NAMES[r] for r in state.get("regions", []) if r in REGION_NAMES)
+    pro = state.get("plan") == "pro"
     plan_line = (
-        "⭐ Pro trial: everything, free for 14 days."
-        if state.get("plan") == "pro"
-        else "🆓 Free plan: your AI policy. Upgrade any time to track compliance "
-        "across your AI systems."
+        "**Pro trial: everything, free for 14 days.** Your AI policy first, then track "
+        "compliance across your AI systems."
+        if pro
+        else "**Free plan: your AI policy.** Upgrade any time to track compliance across "
+        "your AI systems."
     )
     name = state.get("name") or "there"
     body = [
-        {
-            "type": "Container",
-            "style": "emphasis",
-            "bleed": True,
-            "items": [_text("**gaic.now**", size="Medium", color="Accent")],
-        },
-        {
-            "type": "ColumnSet",
-            "spacing": "Large",
-            "columns": [
-                {"type": "Column", "width": "auto", "items": [_text("🎉", size="ExtraLarge")]},
-                {
-                    "type": "Column",
-                    "width": "stretch",
-                    "verticalContentAlignment": "Center",
-                    "items": [_title("gaic.now is installed")],
-                },
-            ],
-        },
-        _text(
+        _hero(
+            "done",
+            "gaic.now is installed",
             f"Hi **{name}**! Answer two short forms and gaic.now writes a complete "
             f"**AI governance policy** for your organisation in {regions or 'your regions'}, "
             "aligned to ISO/IEC 42001.",
+            _hero_note(f"📍 {regions or 'Your regions'}   ·   🛡️ ISO/IEC 42001"),
+            icon="party",
+            background="hero-installed",
+        ),
+        _lead("How it works"),
+        _columns(
+            [
+                (
+                    "stretch",
+                    [
+                        _flow_step(
+                            1,
+                            "Answer two short forms",
+                            "About your organisation and how you use AI",
+                        )
+                    ],
+                ),
+                ("auto", [_text("→", isSubtle=True, size="Large")]),
+                (
+                    "stretch",
+                    [
+                        _flow_step(
+                            2,
+                            "Get your AI policy",
+                            "gaic.now writes the complete document for you",
+                        )
+                    ],
+                ),
+            ],
+            spacing="Small",
+        ),
+        _box(
+            _columns(
+                [
+                    (
+                        "auto",
+                        [
+                            _image("badge-pro", "86px", "Pro trial")
+                            if pro
+                            else _image("badge-free", "48px", "Free")
+                        ],
+                    ),
+                    ("stretch", [_text(plan_line, size="Small")]),
+                ]
+            ),
+            style="accent",
             spacing="Medium",
         ),
-        {
-            "type": "Container",
-            "style": "accent",
-            "spacing": "Medium",
-            "items": [_text(plan_line, size="Small")],
-        },
-        {
-            "type": "ColumnSet",
-            "spacing": "Large",
-            "separator": True,
-            "columns": [
-                {
-                    "type": "Column",
-                    "width": "stretch",
-                    "items": [
-                        _text("gaic.now · Get AI Compliant Now", size="Small", isSubtle=True)
-                    ],
-                },
-                {
-                    "type": "Column",
-                    "width": "auto",
-                    "items": [_text("Not legal advice", size="Small", isSubtle=True)],
-                },
+        _columns(
+            [
+                (
+                    "stretch",
+                    [_text("gaic.now · Get AI Compliant Now", size="Small", isSubtle=True)],
+                ),
+                ("auto", [_text("ⓘ Not legal advice", size="Small", isSubtle=True)]),
             ],
-        },
+            separator=True,
+            spacing="Large",
+        ),
+        _error(error),
     ]
-    body.append(_error(error))
     return _card(
         body,
         [
-            _go("🚀 Start", 6, state, primary=True, keep_inputs=False),
             _go("⏩ Use defaults", "defaults", state, keep_inputs=False),
+            _go("🚀 Start", 6, state, primary=True, keep_inputs=False),
         ],
     )
 

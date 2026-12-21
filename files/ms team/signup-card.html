@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Step 3 of 5 · Try gaic.now as your team would</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --page:#f0f0f3; --chat:#f5f5f5; --card:#ffffff; --line:#e6e8ec;
+    --ink:#1b1f24; --muted:#5f6670; --soft:#f6f8f9;
+    --brand:#04261b; --brand2:#0a4a38; --mint:#3dffc0; --mint-ink:#0b7a55;
+    --teams:#5b5fc7; --teams-hover:#4f52b2;
+    --no:#c4314b; --no-bg:#fdf3f4; --no-line:#f6d3d9;
+    --shadow:0 1px 2px rgba(16,24,40,.06),0 8px 24px rgba(16,24,40,.08);
+  }
+  [data-theme="dark"]{
+    --page:#1a1a1a; --chat:#1f1f1f; --card:#292929; --line:#3a3a3a;
+    --ink:#f3f3f3; --muted:#adadad; --soft:#303030;
+    --mint-ink:#3dffc0; --teams:#7f85f5; --teams-hover:#9299f7;
+    --no:#ff8c97; --no-bg:#3a2226; --no-line:#5a2f36;
+    --shadow:0 1px 2px rgba(0,0,0,.3),0 8px 24px rgba(0,0,0,.35);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{font-family:Inter,"Segoe UI",system-ui,sans-serif;background:var(--page);color:var(--ink);
+       -webkit-font-smoothing:antialiased;transition:background .2s,color .2s}
+
+  /* ---------- Teams chat frame ---------- */
+  .app{max-width:860px;margin:0 auto;min-height:100vh;display:flex;flex-direction:column;background:var(--chat)}
+  .topbar{display:flex;align-items:center;gap:12px;padding:12px 20px;background:var(--card);border-bottom:1px solid var(--line)}
+  .topbar .av{width:32px;height:32px;border-radius:8px}
+  .topbar b{font-size:15px}
+  .topbar small{display:block;color:var(--muted);font-size:12px}
+  .topbar .sp{flex:1}
+  .theme{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px;padding:6px 10px;font:500 13px Inter,sans-serif;cursor:pointer;display:flex;gap:6px;align-items:center}
+  .theme svg{width:16px;height:16px}
+  .thread{padding:28px 20px 40px;display:flex;gap:12px}
+  .msg{flex:1;min-width:0}
+  .meta{font-size:12px;color:var(--muted);margin:2px 0 8px}
+  .meta b{color:var(--ink);font-weight:600;margin-right:6px}
+  .meta .app-tag{display:inline-block;font-size:10px;font-weight:700;letter-spacing:.4px;padding:1px 5px;border-radius:4px;background:var(--soft);border:1px solid var(--line);margin-right:6px}
+
+  /* ---------- gaic.now wordmark ---------- */
+  .gn{font-family:Outfit,Inter,sans-serif;font-weight:800;letter-spacing:-.01em;white-space:nowrap}
+  .gn i{font-style:normal;color:var(--mint)}
+  .gn-chip{display:inline-block;background:var(--brand);color:#fff;border-radius:.34em;padding:0 .28em;line-height:1.35;font-size:.95em}
+
+  /* ---------- Card ---------- */
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);overflow:hidden;max-width:640px}
+
+  .hero{position:relative;padding:22px 24px 20px;color:#fff;overflow:hidden;
+    background:
+      radial-gradient(420px 220px at 105% -10%,rgba(61,255,192,.30),transparent 60%),
+      radial-gradient(360px 200px at -10% 130%,rgba(91,95,199,.35),transparent 60%),
+      linear-gradient(135deg,var(--brand) 0%,#06382a 55%,var(--brand2) 100%)}
+  .hero::before{content:"";position:absolute;inset:0;
+    background-image:linear-gradient(rgba(255,255,255,.05) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.05) 1px,transparent 1px);
+    background-size:28px 28px;-webkit-mask:linear-gradient(90deg,transparent 25%,#000);mask:linear-gradient(90deg,transparent 25%,#000)}
+  .hero>*{position:relative}
+  .hero-top{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+  .logo{display:flex;align-items:center;gap:10px}
+  .mark{width:36px;height:36px;border-radius:10px;background:var(--mint);color:var(--brand);display:grid;place-items:center;
+        font:800 19px Outfit,sans-serif;box-shadow:0 6px 18px rgba(61,255,192,.35)}
+  .logo .gn{font-size:22px;color:#fff}
+  .steps{text-align:right}
+  .steps .l{font-size:11px;font-weight:700;letter-spacing:2px;text-transform:uppercase;color:#b9e9d8}
+  .bar{display:flex;gap:5px;margin-top:7px}
+  .bar i{width:30px;height:6px;border-radius:4px;background:rgba(255,255,255,.18)}
+  .bar i.on{background:var(--mint);box-shadow:0 0 10px rgba(61,255,192,.6)}
+  .hero h1{font:700 23px/1.25 Outfit,Inter,sans-serif;margin:18px 0 6px;letter-spacing:-.01em}
+  .hero h1 .gn{color:#fff}
+  .hero p{margin:0;color:#cfeee2;font-size:14px}
+  .pill{display:inline-flex;align-items:center;gap:7px;margin-top:14px;padding:5px 11px;border-radius:999px;
+        background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.18);font-size:12px;color:#e6fff6}
+  .pill svg{width:14px;height:14px}
+
+  .body{padding:18px 20px 6px}
+  .perm{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+  .perm li{display:flex;align-items:center;gap:14px;padding:12px 14px;border-radius:10px;background:var(--soft);
+           border:1px solid transparent;transition:border-color .15s,transform .15s}
+  .perm li:hover{border-color:var(--line);transform:translateY(-1px)}
+  .ic{flex:none;width:40px;height:40px;border-radius:11px;display:grid;place-items:center;color:#fff;
+      box-shadow:inset 0 0 0 1px rgba(255,255,255,.18),0 4px 10px rgba(0,0,0,.12)}
+  .ic svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+  .ic.c1{background:linear-gradient(135deg,#12b886,#087f5b)}
+  .ic.c2{background:linear-gradient(135deg,#4c6ef5,#364fc7)}
+  .ic.c3{background:linear-gradient(135deg,#f59f00,#d9480f)}
+  .ic.c4{background:linear-gradient(135deg,#e03131,#a61e4d)}
+  .txt{flex:1;min-width:0}
+  .txt b{display:block;font-size:14px;font-weight:600}
+  .txt small{display:block;color:var(--muted);font-size:12.5px;margin-top:2px;line-height:1.4}
+  .tag{flex:none;display:inline-flex;align-items:center;gap:4px;font-size:11.5px;font-weight:700;padding:3px 9px;border-radius:999px;
+       color:var(--mint-ink);background:rgba(61,255,192,.14)}
+  .tag svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+  .perm li.no{background:var(--no-bg);border-color:var(--no-line)}
+  .perm li.no b{color:var(--no)}
+  .perm li.no .tag{color:var(--no);background:rgba(196,49,75,.12)}
+
+  .admin{display:flex;align-items:center;gap:12px;margin:16px 0 0;padding:14px 2px 2px;border-top:1px solid var(--line);
+         color:inherit;text-decoration:none}
+  .admin .ic{width:30px;height:30px;border-radius:8px;background:linear-gradient(135deg,#7048e8,#5f3dc4)}
+  .admin .ic svg{width:15px;height:15px}
+  .admin span{font-size:12.5px;color:var(--muted)}
+  .admin span em{display:block;font-style:normal;font-weight:600;color:var(--teams)}
+  .admin:hover em{text-decoration:underline}
+
+  .actions{display:flex;gap:8px;padding:16px 20px 20px;flex-wrap:wrap}
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:34px;padding:0 16px;border-radius:6px;
+       font:600 14px Inter,"Segoe UI",sans-serif;text-decoration:none;cursor:pointer;border:1px solid var(--line);
+       background:var(--card);color:var(--ink);transition:background .15s,border-color .15s}
+  .btn:hover{background:var(--soft)}
+  .btn.primary{background:var(--teams);border-color:var(--teams);color:#fff}
+  .btn.primary:hover{background:var(--teams-hover)}
+  .btn svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  .btn:focus-visible,.admin:focus-visible,.theme:focus-visible{outline:2px solid var(--teams);outline-offset:2px}
+
+
+  /* ---------- Form controls ---------- */
+  .field{margin-top:18px}
+  .field:first-child{margin-top:0}
+  .flabel{display:flex;align-items:center;gap:8px;font-size:13.5px;font-weight:600;margin:0 0 8px}
+  .flabel .n{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font:700 12px Outfit,Inter,sans-serif;color:#fff;background:var(--teams)}
+  .flabel em{font-style:normal;font-weight:400;color:var(--muted)}
+  .flabel .count{margin-left:auto;font-size:12px;font-weight:600;color:var(--mint-ink);background:rgba(61,255,192,.14);padding:2px 8px;border-radius:999px}
+  .hint{font-size:12px;color:var(--muted);margin:8px 0 0}
+
+  .regions{display:flex;flex-wrap:wrap;gap:6px}
+  .regions button{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 11px;border-radius:999px;cursor:pointer;
+    font:500 13px Inter,"Segoe UI",sans-serif;color:var(--ink);background:var(--soft);border:1px solid var(--line);transition:all .15s}
+  .regions button b{font-size:10.5px;font-weight:700;letter-spacing:.4px;padding:2px 5px;border-radius:4px;background:var(--card);border:1px solid var(--line);color:var(--muted)}
+  .regions button:hover{border-color:var(--teams)}
+  .regions button[aria-pressed="true"]{background:rgba(91,95,199,.12);border-color:var(--teams);color:var(--teams);font-weight:600}
+  .regions button[aria-pressed="true"] b{background:var(--teams);border-color:var(--teams);color:#fff}
+  .regions button[aria-pressed="true"]::after{content:"";width:12px;height:12px;margin-left:1px;background:currentColor;
+    -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5' fill='none' stroke='%23000' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/contain no-repeat;
+    mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5' fill='none' stroke='%23000' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/contain no-repeat}
+
+  .plans{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .plans.stack{grid-template-columns:1fr}
+  .plan-opt{position:relative;display:flex;gap:12px;align-items:flex-start;text-align:left;padding:13px 14px;border-radius:10px;cursor:pointer;
+    background:var(--soft);border:1.5px solid transparent;color:var(--ink);font:inherit;transition:all .15s}
+  .plan-opt:hover{border-color:var(--line)}
+  .plan-opt .radio{flex:none;width:18px;height:18px;margin-top:2px;border-radius:50%;border:2px solid var(--muted);display:grid;place-items:center}
+  .plan-opt[aria-checked="true"]{background:rgba(91,95,199,.08);border-color:var(--teams)}
+  .plan-opt[aria-checked="true"] .radio{border-color:var(--teams)}
+  .plan-opt[aria-checked="true"] .radio::after{content:"";width:8px;height:8px;border-radius:50%;background:var(--teams)}
+  .plan-opt b{display:block;font-size:14px}
+  .plan-opt small{display:block;font-size:12.5px;color:var(--muted);margin-top:3px;line-height:1.45}
+  .price{display:inline-block;font-size:10.5px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;padding:2px 7px;border-radius:5px;margin-bottom:5px}
+  .price.free{color:var(--mint-ink);background:rgba(61,255,192,.16)}
+  .price.pro{color:#fff;background:linear-gradient(135deg,#7048e8,#5b5fc7)}
+
+  .inp{position:relative;display:flex;align-items:center}
+  .inp svg{position:absolute;left:12px;width:16px;height:16px;fill:none;stroke:var(--muted);stroke-width:2;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+  .inp input{width:100%;height:40px;padding:0 12px 0 38px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);
+    font:14px Inter,"Segoe UI",sans-serif;border-bottom:2px solid var(--line);transition:border-color .15s}
+  .inp input::placeholder{color:var(--muted);opacity:.8}
+  .inp input:focus{outline:none;border-color:var(--line);border-bottom-color:var(--teams)}
+
+  .agree{display:flex;gap:12px;align-items:flex-start;margin-top:18px;padding:12px 14px;border-radius:10px;background:var(--soft);cursor:pointer;
+    font-size:13px;line-height:1.5}
+  .agree input{position:absolute;opacity:0;pointer-events:none}
+  .agree .box{flex:none;width:20px;height:20px;margin-top:1px;border-radius:5px;border:2px solid var(--muted);display:grid;place-items:center;transition:all .15s;background:var(--card)}
+  .agree .box svg{width:13px;height:13px;fill:none;stroke:#fff;stroke-width:3.2;stroke-linecap:round;stroke-linejoin:round;opacity:0}
+  .agree input:checked+.box{background:var(--teams);border-color:var(--teams)}
+  .agree input:checked+.box svg{opacity:1}
+  .agree input:focus-visible+.box{outline:2px solid var(--teams);outline-offset:2px}
+  .agree a{color:var(--teams);font-weight:600}
+
+  .btn.primary[aria-disabled="true"]{opacity:.45;pointer-events:none}
+  .admin{margin-top:14px}
+
+  @media (max-width:520px){
+    .plans{grid-template-columns:1fr}
+    .thread{padding:16px 10px}
+    .thread>.av{display:none}
+    .hero{padding:18px}
+    .hero h1{font-size:20px}
+    .tag .w{display:none}
+    .steps{text-align:left;width:100%}
+    .actions .btn{flex:1 1 100%}
+  }
+</style>
+</head>
+<body data-theme="light">
+<div class="app">
+  <header class="topbar">
+    <svg class="av" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#04261b"/><text x="16" y="22" text-anchor="middle" font-family="Outfit,Inter,sans-serif" font-weight="800" font-size="17" fill="#3dffc0">g</text></svg>
+    <div><b>gaic.now</b><small>App · Chat</small></div>
+    <div class="sp"></div>
+    <button class="theme" id="theme" type="button" aria-label="Switch light or dark theme">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z"/></svg><span>Dark</span>
+    </button>
+  </header>
+
+  <main class="thread">
+    <svg class="av" width="32" height="32" viewBox="0 0 32 32" aria-hidden="true" style="flex:none"><rect width="32" height="32" rx="8" fill="#04261b"/><text x="16" y="22" text-anchor="middle" font-family="Outfit,Inter,sans-serif" font-weight="800" font-size="17" fill="#3dffc0">g</text></svg>
+    <div class="msg">
+      <div class="meta"><b>gaic.now</b><span class="app-tag">APP</span>Just now</div>
+
+      <article class="card" aria-labelledby="title">
+        <section class="hero">
+          <div class="hero-top">
+            <div class="logo"><span class="mark">g</span><span class="gn">g<i>ai</i>c.now</span></div>
+            <div class="steps" aria-label="Step 3 of 5">
+              <div class="l">Step 3 of 5</div>
+              <div class="bar" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i></div>
+            </div>
+          </div>
+          <h1 id="title">Try <span class="gn">g<i>ai</i>c.now</span> as your team would</h1>
+          <p>Sign up, then press buttons in your Microsoft Teams workspace. <span class="gn">g<i>ai</i>c.now</span> never reads your messages.</p>
+          <span class="pill">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#3dffc0" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8.3-7.5 9.5-4.3-1.2-7.5-4.9-7.5-9.5V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>
+            Privacy first · ISO/IEC 42001 aligned
+          </span>
+        </section>
+
+        <section class="body">
+          <div class="field">
+            <div class="flabel" id="planL"><span class="n">1</span>Pick a plan</div>
+            <div class="plans stack" role="radiogroup" aria-labelledby="planL">
+              <button type="button" class="plan-opt" role="radio" data-plan="free" aria-checked="true"><span class="radio"></span><span><span class="price free">Free</span><b>Your AI policy</b><small>Two short forms, then a complete AI governance policy for your regions, aligned to ISO/IEC 42001.</small></span></button>
+              <button type="button" class="plan-opt" role="radio" data-plan="pro" aria-checked="false"><span class="radio"></span><span><span class="price pro">Pro · 14-day trial</span><b>Everything</b><small>AI system register, every law in every region, evidence, reviews, alerts, reports and ISO 42001 readiness.</small></span></button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label class="flabel" for="org"><span class="n">2</span>Organisation name <em>(required)</em></label>
+            <div class="inp"><svg viewBox="0 0 24 24"><path d="M4 21V5a2 2 0 012-2h8a2 2 0 012 2v16M16 9h2a2 2 0 012 2v10M3 21h18M8 7h4M8 11h4M8 15h4"/></svg><input id="org" value="secure it lab" maxlength="60" required></div>
+          </div>
+
+          <label class="agree"><input type="checkbox" id="agree"><span class="box"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><span>I agree to the <a href="#">terms</a> and <a href="#">privacy notice</a>. <span class="gn gn-chip">g<i>ai</i>c.now</span> stores only your choices, user ids and the answers you give it. It never reads your messages.</span></label>
+        </section>
+
+        <footer class="actions">
+          <a class="btn" href="regions-plan-card.html"><svg viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>Back</a>
+          <a class="btn primary" id="go" href="consent-card.html">Add to Microsoft Teams <svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a>
+        </footer>
+      </article>
+    </div>
+  </main>
+</div>
+<script>
+  const b = document.getElementById('theme');
+  const set = t => { document.body.dataset.theme = t; b.querySelector('span').textContent = t === 'dark' ? 'Light' : 'Dark'; };
+  if (matchMedia('(prefers-color-scheme: dark)').matches) set('dark');
+  b.onclick = () => set(document.body.dataset.theme === 'dark' ? 'light' : 'dark');
+
+  document.querySelectorAll('.plans').forEach(g => g.addEventListener('click', e => {
+    const o = e.target.closest('.plan-opt'); if (!o) return;
+    g.querySelectorAll('.plan-opt').forEach(x => x.setAttribute('aria-checked', x === o ? 'true' : 'false'));
+  }));
+  const agree = document.getElementById('agree'), go = document.getElementById('go');
+  const sync = () => go.setAttribute('aria-disabled', agree.checked && org.value.trim() ? 'false' : 'true');
+  const org = document.getElementById('org');
+  agree.addEventListener('change', sync); org.addEventListener('input', sync); sync();
+</script>
+</body>
+</html>
