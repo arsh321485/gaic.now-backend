@@ -114,13 +114,17 @@ def _go(title, to, state, primary=False, keep_inputs=True, **extra):
 
 
 def _portable(state):
-    return {k: v for k, v in state.items() if k not in ("members", "notice")}
+    return {k: v for k, v in state.items() if k not in ("members", "member_emails", "notice")}
 
 
 def _forward(title, to, state, **extra):
-    """A form's main button; when editing from the summary (screen 13), it goes back there."""
+    """
+    A form's main button. Opened to change something (from the summary, screen 13, or
+    the hub, screen 14), it saves and goes back there.
+    """
     if state.get("review"):
-        return _go("Save ✅", 13, state, primary=True, **extra)
+        back = state["review"] if state["review"] in (13, 14) else 13
+        return _go("Save ✅", back, state, primary=True, **extra)
     return _go(title, to, state, primary=True, **extra)
 
 
@@ -222,7 +226,7 @@ def _hero(step, title, subtitle, *below, icon=None, background="hero"):
             ],
         }
     name, alt = PROGRESS[step] if step in PROGRESS else (f"step-{step}", f"Step {step} of 5")
-    progress = _image(name, "200px" if name.startswith("edit") else "180px", alt)
+    progress = _image(name, "200px" if name.startswith(("edit", "team")) else "180px", alt)
     return {
         "type": "Container",
         "bleed": True,
@@ -249,6 +253,11 @@ def _hero(step, title, subtitle, *below, icon=None, background="hero"):
 
 # Hero progress pictures other than "Step n of 5": (picture, alt text).
 PROGRESS = {
+    "team-1": ("team-1", "Team setup 1 of 3"),
+    "team-2": ("team-2", "Team setup 2 of 3"),
+    "team-3": ("team-3", "Team setup 3 of 3"),
+    "setup": ("done-setup", "Setup complete"),
+    "channel": ("done-channel", "Channel ready"),
     "setup-1": ("setup-1", "Setup 1 of 2"),
     "setup-2": ("setup-2", "Setup 2 of 2"),
     "ready": ("done-ready", "Ready"),
@@ -1098,6 +1107,15 @@ def policy_written_card(state, error=None):
 TRIAL_DAYS = 14
 ROLES = [("contributor", "Contributor"), ("viewer", "Viewer")]
 REMINDERS = [("30", "30 days before"), ("7", "7 days before"), ("1", "1 day before")]
+# Screen 12 asks for one of these; the choice is saved as the list of days.
+REMINDER_CHOICES = [
+    ("30,7,1", "30, 7 and 1 day before"),
+    ("30,7", "30 and 7 days before"),
+    ("7,1", "7 days and 1 day before"),
+    ("30", "30 days before"),
+    ("7", "7 days before"),
+    ("1", "1 day before"),
+]
 DIGEST_DAYS = [
     ("monday", "Monday"),
     ("tuesday", "Tuesday"),
@@ -1111,6 +1129,12 @@ PEOPLE_GROUPS = [
     ("compliance", "🛡️ Compliance team (review high-risk systems, see everything)", "🛡️ Compliance"),
     ("owners", "🧑‍💻 AI system owners (register systems, record evidence)", "🧑‍💻 Owners"),
     ("viewers", "👀 Viewers (leadership, audit: reports only)", "👀 Viewers"),
+]
+# Screen 11: (key, title, what they do)
+PEOPLE_PICKERS = [
+    ("compliance", "Compliance team", "Reviews high-risk systems and sees everything"),
+    ("owners", "AI system owners", "Register systems and record evidence"),
+    ("viewers", "Viewers", "Leadership and audit, reports only"),
 ]
 TEAM_DEFAULTS = {
     "compliance": [],
@@ -1143,11 +1167,11 @@ def _team_members(state):
                 "GET", f"/teams/{workspace.team_id}/members?$top=100", workspace.tenant_id
             )
             if resp.status_code == 200:
+                found = [m for m in resp.json().get("value", []) if m.get("userId")]
                 members = {
-                    m["userId"]: m.get("displayName") or m.get("email") or "Someone"
-                    for m in resp.json().get("value", [])
-                    if m.get("userId")
+                    m["userId"]: m.get("displayName") or m.get("email") or "Someone" for m in found
                 }
+                state["member_emails"] = {m["userId"]: m.get("email") or "" for m in found}
             else:
                 logger.warning("Listing team members failed: %s", resp.status_code)
         except Exception:
@@ -1158,9 +1182,14 @@ def _team_members(state):
     return members
 
 
-def _with_team_defaults(state):
+# Dropdowns on the team setup forms start empty ("Select ..."): the user picks them.
+TEAM_PICKS = {"default_role", "reminders", "digest", "privacy"}
+
+
+def _with_team_defaults(state, picks=True):
     for key, value in TEAM_DEFAULTS.items():
-        state.setdefault(key, list(value) if isinstance(value, list) else value)
+        if picks or key not in TEAM_PICKS:
+            state.setdefault(key, list(value) if isinstance(value, list) else value)
     return state
 
 
@@ -1369,62 +1398,111 @@ def _member_buttons(state, screen):
     return buttons
 
 
+def _person_title(state, user_id, name):
+    email = (state.get("member_emails") or {}).get(user_id)
+    you = " (you)" if user_id == state.get("aad") else ""
+    return f"{name}{you} · {email}" if email else f"{name}{you}"
+
+
 def people_card(state, error=None):
-    """Screen 11: setup 3 of 4, people and roles."""
-    _with_team_defaults(state)
+    """Screen 11: team setup 1 of 3, who is involved (files/ms-teams-screens/screen-11.html)."""
+    _with_team_defaults(state, picks=False)
     members = _team_members(state)
     choices = [
-        (user_id, f"@{name}{' (you)' if user_id == state.get('aad') else ''}")
+        (user_id, _person_title(state, user_id, name))
         for user_id, name in sorted(members.items(), key=lambda item: item[1].lower())
     ]
     body = [
-        _form_title("3 of 4"),
-        _text(
-            "👥 Who should be involved? You are already an admin. "
-            "You can change this later from People and roles.",
-            spacing="Small",
+        _hero(
+            "team-1",
+            "Who should be involved?",
+            "You are already an admin. You can change this later.",
         ),
+        _members_note(),
     ]
-    body.append(_members_note())
-    for key, label, _ in PEOPLE_GROUPS:
+    for key, title, detail in PEOPLE_PICKERS:
         body += [
-            _label(label),
-            _choice(key, choices, state[key], multi=True, placeholder="Pick people"),
+            _form_label(title),
+            _text(detail, size="Small", isSubtle=True, spacing="None"),
+            _choice(key, choices, state[key], multi=True, placeholder="Select a person"),
         ]
     body += [
-        _label("🔓 Everyone else who opens iso42001ready is a…"),
-        _choice("default_role", ROLES, state["default_role"]),
+        _form_label("Everyone else is a (required)"),
+        _text(
+            "The role for anyone else who opens the app",
+            size="Small",
+            isSubtle=True,
+            spacing="None",
+        ),
+        _choice(
+            "default_role",
+            ROLES,
+            state.get("default_role"),
+            placeholder="Select a role",
+            required="Select a role.",
+        ),
         _error(error),
     ]
-    return _card(body, [_forward("Next ➡️", 12, state), *_member_buttons(state, 11)])
+    return _card(body, [_forward("Next ➡️", 12, state, form="people"), *_member_buttons(state, 11)])
 
 
 def alerts_card(state, error=None):
-    """Screen 12: setup 4 of 4, reminders and channels."""
-    _with_team_defaults(state)
+    """Screen 12: team setup 2 of 3, reminders, digest (files/ms-teams-screens/screen-12.html)."""
+    _with_team_defaults(state, picks=False)
+    remind = ",".join(state.get("reminders") or [])
     return _card(
         [
-            _form_title("4 of 4"),
-            _text("🔔 How should iso42001ready keep you posted?", spacing="Small"),
-            _label("⏰ Remind us before key legal dates"),
-            _choice("reminders", REMINDERS, state["reminders"], multi=True, style="expanded"),
-            _label("🗞️ Weekly digest in the governance channel"),
-            _choice("digest", DIGEST_DAYS, state["digest"]),
-            _label("🔒 Governance and reports channels"),
-            _choice("privacy", PRIVACY, state["privacy"]),
-            {
-                "type": "Input.Toggle",
-                "id": "welcome",
-                "title": "👋 Send everyone a welcome message when setup finishes",
-                "value": "true" if state["welcome"] else "false",
-                "valueOn": "true",
-                "valueOff": "false",
-                "wrap": True,
-                "spacing": "Medium",
-            },
+            _hero(
+                "team-2",
+                "How should we keep you posted?",
+                "Everything is posted in the ISO42001 Dashboard channel.",
+            ),
+            _form_label("⏰ Remind us before key legal dates (required)"),
+            _text(
+                "When you want to hear about a deadline",
+                size="Small",
+                isSubtle=True,
+                spacing="None",
+            ),
+            _choice(
+                "remind",
+                REMINDER_CHOICES,
+                remind if remind in dict(REMINDER_CHOICES) else "",
+                placeholder="Select when to remind",
+                required="Select when to remind you.",
+            ),
+            _form_label("🗞️ Weekly digest (required)"),
+            _text("A short summary of what changed", size="Small", isSubtle=True, spacing="None"),
+            _choice(
+                "digest",
+                DIGEST_DAYS,
+                state.get("digest"),
+                placeholder="Select a day",
+                required="Select a day for the weekly digest.",
+            ),
+            _form_label("🔒 Who can see ISO42001 Dashboard? (required)"),
+            _choice(
+                "privacy",
+                PRIVACY,
+                state.get("privacy"),
+                placeholder="Select who can see it",
+                required="Select who can see ISO42001 Dashboard.",
+            ),
+            _box(
+                {
+                    "type": "Input.Toggle",
+                    "id": "welcome",
+                    "title": "👋 Send everyone a welcome message when setup finishes",
+                    "value": "true" if state["welcome"] else "false",
+                    "valueOn": "true",
+                    "valueOff": "false",
+                    "wrap": True,
+                },
+                spacing="Large",
+            ),
             _error(error),
         ],
-        [_go("Review ✅", 13, state, primary=True)],
+        [_forward("Review ✅", 13, state, form="alerts")],
     )
 
 
@@ -1434,205 +1512,229 @@ def _names(state, key):
     return ", ".join(names) if names else "_Nobody yet_"
 
 
+def _summary_box(title, lines, edit_to, state):
+    """One part of the summary (screen 13), with its Edit button."""
+    return _box(
+        _columns(
+            [
+                (
+                    "stretch",
+                    [
+                        _text(f"**{title}**"),
+                        _text("\n\n".join(lines), size="Small", spacing="Small"),
+                    ],
+                ),
+                (
+                    "auto",
+                    [
+                        {
+                            "type": "ActionSet",
+                            "actions": [
+                                _go(
+                                    f"✏️ Edit {title.lower()}",
+                                    edit_to,
+                                    {**state, "review": 13},
+                                    keep_inputs=False,
+                                )
+                            ],
+                        }
+                    ],
+                ),
+            ]
+        ),
+        spacing="Medium",
+    )
+
+
+def _law_names(state):
+    return [law["name"] for law in regulations.laws_for(state.get("laws") or [])]
+
+
 def summary_card(state, error=None):
-    """Screen 13: check your setup."""
+    """Screen 13: team setup 3 of 3, check your setup (files/ms-teams-screens/screen-13.html)."""
     _with_defaults(state)
     _with_team_defaults(state)
-    sector = dict(SECTORS).get(state["sector"], "")
-    size = dict(SIZES).get(state["size"], "")
-    hq = REGION_FLAGS.get(state["hq"], "")
-    where = ", ".join(REGION_FLAGS[r] for r in state["regions"] if r in REGION_FLAGS)
-    frameworks = ", ".join(dict(STANDARDS)[s] for s in state["standards"]) or "none"
-    people = "\n".join(f"{short}: {_names(state, key)}" for key, _, short in PEOPLE_GROUPS)
-    role = dict(ROLES)[state["default_role"]].lower()
-    reminders = ", ".join(f"{d}d" for d in state["reminders"]) or "no reminders"
-    digest = (
-        "no weekly digest"
-        if state["digest"] == "none"
-        else f"digest {dict(DIGEST_DAYS)[state['digest']]}"
+    sector = (
+        state.get("sector_other")
+        if state["sector"] == "other" and state.get("sector_other")
+        else dict(SECTORS).get(state["sector"], "").split(" ", 1)[-1]
     )
-    welcome = "welcome messages on" if state["welcome"] else "welcome messages off"
-    sections = [
-        ("1. Organisation", f"{state['org']} · {sector} · {size}\nHQ {hq} · operates in {where}"),
-        ("2. Rules to track", f"Laws for your regions · frameworks: {frameworks}"),
-        ("3. People and roles", f"{people}\nEveryone else: {role}"),
-        (
-            "4. Alerts and channels",
-            f"Reminders {reminders} · {digest} · channels {state['privacy']} · {welcome}",
-        ),
+    size = dict(SIZES).get(state["size"], "")
+    hq = REGION_NAMES.get(state["hq"], "").split(" ", 1)[-1]
+    rules = _law_names(state) + [
+        {"iso42001": "ISO/IEC 42001", "nist-ai-rmf": "NIST AI Risk Management Framework"}[s]
+        for s in state["standards"]
     ]
-    review = {**state, "review": True}
-    body = [_title("✅ Check your setup")]
-    for heading, text in sections:
-        body += [_text(heading, weight="Bolder", spacing="Medium"), _text(text, spacing="Small")]
-    body += [
-        {
-            "type": "ActionSet",
-            "spacing": "Medium",
-            "actions": [
-                _go("✏️ Organisation", 6, review, keep_inputs=False),
-                _go("✏️ Rules", 7, review, keep_inputs=False),
-                _go("✏️ People", 11, review, keep_inputs=False),
-                _go("✏️ Alerts", 12, review, keep_inputs=False),
+    people = [f"{title}: {_names(state, key)}" for key, title, _ in PEOPLE_PICKERS]
+    people.append(f"Everyone else: {dict(ROLES)[state['default_role']]}")
+    remind = dict(REMINDER_CHOICES).get(",".join(state["reminders"]), "no reminders")
+    alerts = [
+        f"Reminders {remind}",
+        "No weekly digest"
+        if state["digest"] == "none"
+        else f"Weekly digest on {dict(DIGEST_DAYS)[state['digest']]}",
+        f"ISO42001 Dashboard is {state['privacy']}",
+        f"Welcome messages {'on' if state['welcome'] else 'off'}",
+    ]
+    invited = any(state.get(key) for key, *_ in PEOPLE_PICKERS)
+    body = [
+        _hero("team-3", "Check your setup", "Change anything that is wrong, then finish."),
+        _summary_box(
+            "Organisation",
+            [
+                state.get("org") or "Your organisation",
+                f"{sector} · {size}",
+                f"Headquarters in {hq}",
             ],
-        },
+            6,
+            state,
+        ),
+        _summary_box("Rules to track", rules or ["None selected"], 7, state),
+        _summary_box("People and roles", people, 11, state),
+        _summary_box("Alerts and channel", alerts, 12, state),
         _text(
-            "Finishing saves your setup and opens your iso42001ready control panel. Welcome cards "
-            "for the people above and reminders are sent once those features are switched on.",
+            "Finishing creates the ISO42001 Dashboard channel"
+            + (" and invites the people above." if invited else "."),
             size="Small",
             isSubtle=True,
             spacing="Medium",
         ),
+        _notice(state),
+        _error(error),
     ]
-    return _plain_card(
+    return _card(
         body,
-        [_go("🚀 Finish setup", 14, state, primary=True, keep_inputs=False)],
-        error,
-        state,
+        [_go("🚀 Finish setup", 14, state, primary=True, keep_inputs=False, form="finish")],
     )
 
 
+def _ticks(state):
+    """{control code: ticked} from the starter checklist on screen 14."""
+    return {code: tick.get("done") for code, tick in (_saved(state).get("checklist") or {}).items()}
+
+
+def _item_done(code, evidence, ticks):
+    """A starter checklist item is done when ticked, or when its evidence says so."""
+    return ticks[code] if code in ticks else _is_done(evidence, code)
+
+
+def _stat(number, label):
+    return _box(
+        _text(str(number), size="ExtraLarge", weight="Bolder", color="Good"),
+        _text(label, size="Small", isSubtle=True, spacing="None"),
+        spacing="Small",
+    )
+
+
+def _toggle_row(title, detail, target):
+    return _link_row(title, detail, {"type": "Action.ToggleVisibility", "targetElements": [target]})
+
+
 def control_panel_card(state, error=None):
-    """Screen 14: setup complete, the control panel."""
+    """Screen 14: setup complete, the hub (files/ms-teams-screens/screen-14.html)."""
     _with_defaults(state)
     _with_team_defaults(state)
-    org = state.get("org") or "Your organisation"
+    saved = _saved(state)
     people = {state.get("aad")} | {
         user_id for key, *_ in PEOPLE_GROUPS for user_id in state.get(key, [])
     }
     people.discard(None)
     people.discard("")
-    regions = [r for r in state["regions"] if r in REGION_NAMES]
-    laws = len(state.get("laws", regions))
-    evidence = _evidence(state)
-    checklist = [(step, _is_done(evidence, code)) for step, code, _ in _starter_items(state)]
-
-    def tile(number, label, sub=""):
-        return {
-            "type": "Column",
-            "width": "stretch",
-            "items": [
-                _text(str(number), size="ExtraLarge", weight="Bolder", color="Accent"),
-                _text(label, weight="Bolder", spacing="None"),
-                _text(sub, size="Small", isSubtle=True, spacing="None"),
-            ],
+    evidence, ticks = _evidence(state), _ticks(state)
+    items = _starter_items(state)
+    done = sum(_item_done(code, evidence, ticks) for _, code, _ in items)
+    workspace = _workspace(state)
+    link = workspace.teams_link() if workspace else ""
+    open_buttons = [_go("➕ Register AI system", 19, state, keep_inputs=False)]
+    if link:
+        open_buttons.insert(
+            0,
+            {
+                "type": "Action.OpenUrl",
+                "title": "Open ISO42001 Dashboard",
+                "url": link,
+                "style": "positive",
+            },
+        )
+    checklist = [
+        {
+            "type": "Input.Toggle",
+            "id": f"chk_{code}",
+            "title": step,
+            "value": "true" if _item_done(code, evidence, ticks) else "false",
+            "valueOn": "true",
+            "valueOff": "false",
+            "wrap": True,
         }
-
+        for step, code, _ in items
+    ]
+    more = [
+        _go("📊 Compliance report", 25, state, keep_inputs=False),
+        _go("📋 My tasks", 23, state, keep_inputs=False),
+        _go("🗺️ Region briefing", 18, state, keep_inputs=False),
+        _go("🌍 Region reports", 33, state, keep_inputs=False),
+        _go("🏅 ISO 42001 readiness", 26, state, keep_inputs=False),
+        _go("⚙️ Settings", 41, state, keep_inputs=False),
+    ]
     body = [
+        _hero(
+            "setup",
+            "Your AI compliance hub is open",
+            "The ISO42001 Dashboard channel is ready in Microsoft Teams.",
+        ),
+        _notice(state),
+        _columns(
+            [
+                ("stretch", [_stat(len(saved.get("systems", [])), "AI systems")]),
+                ("stretch", [_stat(len(people), "People with a role")]),
+                ("stretch", [_stat(len(_law_names(state)), "Laws tracked")]),
+            ],
+            spacing="Medium",
+        ),
+        {"type": "ActionSet", "spacing": "Medium", "actions": open_buttons},
+        _toggle_row("Starter checklist", f"{done} of {len(items)} done", "starter-checklist"),
         {
             "type": "Container",
-            "style": "emphasis",
-            "bleed": True,
+            "id": "starter-checklist",
+            "isVisible": False,
             "items": [
+                *checklist,
                 {
-                    "type": "ColumnSet",
-                    "columns": [
-                        {
-                            "type": "Column",
-                            "width": "stretch",
-                            "items": [_text("**iso42001ready**", size="Medium", color="Accent")],
-                        },
-                        {
-                            "type": "Column",
-                            "width": "auto",
-                            "items": [
-                                _text(
-                                    "Control panel", weight="Bolder", horizontalAlignment="Right"
-                                ),
-                                _text(
-                                    f"{org} · {timezone.localdate():%d %b %Y}",
-                                    size="Small",
-                                    isSubtle=True,
-                                    spacing="None",
-                                    horizontalAlignment="Right",
-                                ),
-                            ],
-                        },
+                    "type": "ActionSet",
+                    "actions": [
+                        _go("💾 Save checklist", 14, state, primary=True, form="checklist"),
+                        _go("✅ Starter checklist", 27, state, keep_inputs=False),
                     ],
-                }
+                },
             ],
         },
-        _title("Your AI compliance hub"),
-        _text(
-            f"⚪ Not assessed · ⭐ Pro trial to {_trial_until(state)} · 🏅 ISO 42001 0%",
-            spacing="Small",
+        _link_row(
+            "People and roles",
+            "Add people or change what they can do",
+            _go("👥 People and roles", 11, {**state, "review": 14}, keep_inputs=False),
         ),
-        _text(
-            f"{' '.join(REGION_NAMES[r].split(' ', 1)[0] for r in regions)} · "
-            f"{laws} law{'s' if laws != 1 else ''} tracked",
-            isSubtle=True,
-            spacing="Small",
+        _link_row(
+            "AI policy",
+            "Open, download or edit your policy",
+            _go("📜 AI policy", 8, state, keep_inputs=False),
         ),
+        _toggle_row("More", "Reports, tasks, briefing and ISO 42001 readiness", "more"),
         {
-            "type": "ColumnSet",
-            "spacing": "Large",
-            "separator": True,
-            "columns": [
-                tile(0, "AI systems", "0 high-risk"),
-                tile(0, "Awaiting review", "all clear"),
-                tile(len(people), "People", "with a role"),
-                tile("–", "Next key date", "None scheduled"),
-            ],
+            "type": "Container",
+            "id": "more",
+            "isVisible": False,
+            "items": [{"type": "ActionSet", "actions": more}],
         },
-        _text(
-            f"Starter checklist · {sum(done for _, done in checklist)} of {len(checklist)}",
-            weight="Bolder",
-            spacing="Large",
-            separator=True,
-        ),
-        _text(
-            "\n".join(f"{'☑' if done else '☐'} {step}" for step, done in checklist),
-            spacing="Small",
-        ),
-        _text("Waiting for review", weight="Bolder", spacing="Medium"),
-        _text("Nothing waiting. 🎉", isSubtle=True, spacing="Small"),
-        _notice(state),
         _error(error),
-        {
-            "type": "ColumnSet",
-            "spacing": "Large",
-            "separator": True,
-            "columns": [
-                {
-                    "type": "Column",
-                    "width": "stretch",
-                    "items": [
-                        _text(
-                            "iso42001ready · AI compliance, certification-ready",
-                            size="Small",
-                            isSubtle=True,
-                        )
-                    ],
-                },
-                {
-                    "type": "Column",
-                    "width": "auto",
-                    "items": [_text("You are Admin", size="Small", isSubtle=True)],
-                },
-            ],
-        },
-        {
-            "type": "ActionSet",
-            "spacing": "Medium",
-            "actions": [
-                _go("🏅 ISO 42001 readiness", 26, state, keep_inputs=False),
-                _go("🌍 Region reports", 33, state, keep_inputs=False),
-                _go("📜 AI policy", 34, state, keep_inputs=False),
-                _go("✅ Starter checklist", 27, state, keep_inputs=False),
-                _go("📋 My tasks", 23, state, keep_inputs=False),
-            ],
-        },
+        _text(
+            "You are an admin · ⓘ Not legal advice",
+            size="Small",
+            isSubtle=True,
+            separator=True,
+            spacing="Large",
+        ),
     ]
-    return _card(
-        body,
-        [
-            _go("➕ Register AI system", 19, state, primary=True, keep_inputs=False),
-            _go("👥 People and roles", 32, state, keep_inputs=False),
-            _go("🗺️ Region briefing", 18, state, keep_inputs=False),
-            _go("📊 Compliance report", 25, state, keep_inputs=False),
-            _go("⚙️ Settings", 41, state, keep_inputs=False),
-        ],
-    )
+    return _card(body, [])
 
 
 # --- welcome posts when setup finishes (screens 15 to 17) -------------------------------
@@ -1640,58 +1742,45 @@ def control_panel_card(state, error=None):
 # Reports channels are not created).
 
 
+WELCOME_STEPS = [
+    ("Register an AI system", "Answer a few questions about it"),
+    ("See what applies", "It is matched to every AI law and risk tier"),
+    ("Record evidence", "Attach proof for each control"),
+    ("Share the report", "Anyone with access can open the latest one"),
+]
+
+
 def governance_welcome_card(state, error=None):
-    """Screen 15: welcome to the AI compliance hub."""
-    steps = "\n\n".join(
+    """Screen 15: welcome to the AI compliance hub (files/ms-teams-screens/screen-15.html)."""
+    return _card(
         [
-            "1️⃣ Press **➕ Register AI system** and answer a few questions",
-            "2️⃣ iso42001ready maps it to every applicable AI law and risk tier",
-            "3️⃣ Press **🧾 Record evidence** to attach proof",
-            "4️⃣ Anyone with access presses **📊 Compliance report** for the latest picture",
-        ]
-    )
-    return _plain_card(
-        [
+            _hero(
+                "channel",
+                "Welcome to your AI compliance hub",
+                "This is where your team keeps AI compliant, in four steps.",
+            ),
+            *(
+                _next_step(number, name, detail)
+                for number, (name, detail) in enumerate(WELCOME_STEPS, start=1)
+            ),
             {
-                "type": "Container",
-                "style": "emphasis",
-                "bleed": True,
-                "items": [
-                    {
-                        "type": "ColumnSet",
-                        "columns": [
-                            {
-                                "type": "Column",
-                                "width": "stretch",
-                                "items": [
-                                    _text("**iso42001ready**", size="Medium", color="Accent")
-                                ],
-                            },
-                            {
-                                "type": "Column",
-                                "width": "auto",
-                                "items": [
-                                    _text(
-                                        state.get("org") or "",
-                                        weight="Bolder",
-                                        horizontalAlignment="Right",
-                                    )
-                                ],
-                            },
-                        ],
-                    }
+                "type": "ActionSet",
+                "spacing": "Medium",
+                "actions": [
+                    _go("➕ Register AI system", 19, state, primary=True, keep_inputs=False),
+                    _go("📊 Compliance report", 25, state, keep_inputs=False),
                 ],
             },
-            _text("👋 Welcome to your AI compliance hub!", size="Large", weight="Bolder"),
-            _text(steps, spacing="Medium"),
+            _text(
+                "Legal deadline reminders and the weekly digest are posted in this channel too.",
+                size="Small",
+                isSubtle=True,
+                spacing="Medium",
+            ),
+            _notice(state),
+            _error(error),
         ],
-        [
-            _go("➕ Register AI system", 19, state, primary=True, keep_inputs=False),
-            _go("📊 Compliance report", 25, state, keep_inputs=False),
-            _go("📚 Regulation library", 28, state, keep_inputs=False),
-        ],
-        error,
-        state,
+        [_go("📚 Regulation library", 28, state, keep_inputs=False)],
     )
 
 
@@ -1722,11 +1811,12 @@ def reports_welcome_card(state, error=None):
     )
 
 
-WELCOME_SCREENS = (15, 16, 17)
+# Setup posts screen 15. Screens 16 and 17 stay for cards posted before.
+WELCOME_SCREENS = (15,)
 
 
 def _post_welcome_cards(service_url, tenant_id, state):
-    """Post screens 15-17 to ISO42001 Dashboard, once per organisation (first Finish setup)."""
+    """Post screen 15 to ISO42001 Dashboard, once per organisation (first Finish setup)."""
     workspace = TeamsWorkspace.objects.filter(tenant_id=tenant_id).first()
     if not (workspace and workspace.dashboard_channel_id and service_url):
         logger.warning("No ISO42001 Dashboard to post welcome cards to for %s", tenant_id)
@@ -1745,6 +1835,7 @@ def _post_welcome_cards(service_url, tenant_id, state):
         except Exception:
             logger.exception("Posting welcome card %s failed for %s", screen, tenant_id)
     _save(tenant_id, state, welcome_posted_at=_now())
+    _track(tenant_id, state, 15, first=("welcome_posted_at",))
 
 
 def _in_background(fn, *args):
@@ -2588,8 +2679,8 @@ def _starter_items(state):
 def starter_checklist_card(state, error=None):
     """Screen 27: the starter checklist for the organisation's regions."""
     items = _starter_items(state)
-    evidence = _evidence(state)
-    done = sum(_is_done(evidence, code) for _, code, _ in items)
+    evidence, ticks = _evidence(state), _ticks(state)
+    done = sum(_item_done(code, evidence, ticks) for _, code, _ in items)
     regions = [r for r in _org_regions(state) if any(region == r for *_, region in items)]
     where = "".join(f" and {' '.join(_region_label(r))}" for r in regions)
     body = [
@@ -2607,7 +2698,7 @@ def starter_checklist_card(state, error=None):
     number = 0
     for step, code, region in items:
         icon, name = regulations.CONTROL[code]
-        finished = _is_done(evidence, code)
+        finished = _item_done(code, evidence, ticks)
         if not finished and left > 1:
             number += 1
         label = f"**{number}** ❌" if not finished and left > 1 else ("✅" if finished else "❌")
@@ -3673,6 +3764,7 @@ CHOICE_INPUTS = {
     "ev_control": set(regulations.CONTROL),
     "ev_status": {value for value, *_ in EVIDENCE_STATUS},
     "role": {value for value, _ in ROLE_CHOICES},
+    "remind": {value for value, _ in REMINDER_CHOICES},
     "section": set(policy.SECTION_IDS),
 }
 TEXT_INPUTS = {
@@ -3722,6 +3814,8 @@ def _merge_inputs(state, data):
                 state[key] = value
         elif key in ("agree", "welcome", "sys_public", "notify"):
             state[key] = value == "true"
+    if state.get("remind"):
+        state["reminders"] = state.pop("remind").split(",")
     if "regions" in data:
         # Laws follow the regions: drop laws for regions no longer picked.
         state["laws"] = [r for r in state.get("laws", state["regions"]) if r in state["regions"]]
@@ -3735,8 +3829,31 @@ FORMS = {
     "signup": 3,
     "organisation": 6,
     "policy": 7,
+    "people": 11,
+    "alerts": 12,
+    "finish": 13,
+    "checklist": 14,
     "section": 36,
     "details": 38,
+}
+# A form's inputs that Teams leaves out when they are empty (a cleared text box or
+# multi-select): a press of the form's main button sends them as empty.
+FORM_INPUTS = {
+    "regions": ("regions", "email"),
+    "signup": ("org",),
+    "organisation": ("org", "sector_other"),
+    "policy": (
+        "laws",
+        "standards",
+        "tools",
+        "owner",
+        "report_to",
+        "chair",
+        "effective",
+        "entities",
+        "other_tools",
+    ),
+    "people": ("compliance", "owners", "viewers"),
 }
 
 
@@ -3759,6 +3876,12 @@ def _source_screen(data):
     if "org" in data:
         return 3
     return None
+
+
+def _role_clash(state):
+    """Whether someone is picked for more than one role on screen 11."""
+    picked = [user_id for key, *_ in PEOPLE_GROUPS for user_id in state.get(key) or []]
+    return len(picked) != len(set(picked))
 
 
 def _validate(state, data):
@@ -3790,6 +3913,15 @@ def _validate(state, data):
             (not state.get("hq"), "Select your headquarters."),
         ],
         36: [(not state.get("section"), "Select a section.")],
+        11: [
+            (not state.get("default_role"), "Select a role."),
+            (_role_clash(state), "Each person can have only one role."),
+        ],
+        12: [
+            (not state.get("reminders"), "Select when to remind you."),
+            (not state.get("digest"), "Select a day for the weekly digest."),
+            (not state.get("privacy"), "Select who can see ISO42001 Dashboard."),
+        ],
         38: [(not state.get("owner"), "Enter the policy owner.")],
         19: [
             (not state.get("sys_name"), "Enter the system name."),
@@ -3937,6 +4069,7 @@ def handle_action(activity):
     state["tenant"] = tenant_id  # people pickers look up this organisation's team
 
     state.pop("agree", None)  # terms must be accepted on each screen that asks for them
+    data = {**{key: "" for key in FORM_INPUTS.get(data.get("form"), ())}, **data}
     _merge_inputs(state, data)
     if data.get("law") in regulations.BY_CODE:  # a law button in the regulation library
         state["law"] = data["law"]
@@ -3976,7 +4109,7 @@ def handle_action(activity):
                 state,
                 pro_trial={**_person(state), "started_at": _now(), "ends_on": state["trial_ends"]},
             )
-        _track(tenant_id, state, 10, first=("trial_started_at",), completed=True)
+        _track(tenant_id, state, 10, first=("trial_started_at",))
         _arrive(state, 10)
         card = trial_started_card(state)
     elif target == "na":  # "Not applicable" on a task (screens 23, 27): record it
@@ -4057,12 +4190,16 @@ def handle_action(activity):
                     state.pop("report_region", None)
             if target == 31:
                 state.pop("report_region", None)
-            if target == 14:  # only "Finish setup" (screen 13) leads here
+            if target in (13, 14):  # back from a form opened to change something
                 state.pop("review", None)
+            if target == 14 and source == 13:  # "Finish setup"
                 _save_team_setup(tenant_id, state)
+                _track(tenant_id, state, 14, first=("setup_finished_at",), completed=True)
                 _in_background(
                     _post_welcome_cards, activity.get("serviceUrl", ""), tenant_id, _portable(state)
                 )
+            if target == 14 and source == 14:  # "Save checklist"
+                _save_checklist(tenant_id, state, data)
             card = SCREENS[target](state)
     card = _with_back(card, state)
     return {"statusCode": 200, "type": "application/vnd.microsoft.card.adaptive", "value": card}
@@ -4143,11 +4280,15 @@ def _signup(tenant_id):
         (5, "accepted", "consent_accepted_at", "at"),
         (8, "policy_created", "policy_created_at", "at"),
         (10, "pro_trial", "trial_started_at", "started_at"),
+        (14, "team_setup", "setup_finished_at", "finished_at"),
     ):
-        if saved.get(key):
-            setattr(signup, field, parse_datetime(saved[key].get(at) or ""))
+        if (saved.get(key) or {}).get(at):
+            setattr(signup, field, parse_datetime(saved[key][at]))
             signup.step = step
-    signup.completed = bool(saved.get("pro_trial"))
+    if saved.get("welcome_posted_at"):
+        signup.welcome_posted_at = parse_datetime(saved["welcome_posted_at"])
+        signup.step = 15
+    signup.completed = bool(signup.setup_finished_at)
     return signup
 
 
@@ -4219,6 +4360,51 @@ def _track_progress(tenant_id, state, came_from, target, source):
         )
     elif target == 9:
         _track(tenant_id, state, compare_viewed_at=timezone.now())
+    if source == 11:
+        _save_team_part(tenant_id, state, PEOPLE_FIELDS)
+        _track(tenant_id, state, 11, people_saved_at=timezone.now())
+    elif source == 12:
+        _save_team_part(tenant_id, state, ALERT_FIELDS)
+        _track(tenant_id, state, 12, alerts_saved_at=timezone.now())
+
+
+PEOPLE_FIELDS = ("default_role",)
+ALERT_FIELDS = ("reminders", "digest", "privacy", "welcome")
+
+
+def _save_team_part(tenant_id, state, fields):
+    """Screens 11 and 12 go into the saved team setup as soon as they are left."""
+    workspace = TeamsWorkspace.objects.filter(tenant_id=tenant_id).first()
+    if not workspace:
+        return
+    team = {**(workspace.onboarding.get("team_setup") or {})}
+    if fields is PEOPLE_FIELDS:
+        members = _team_members(state)
+        for key, *_ in PEOPLE_GROUPS:
+            team[key] = [{"aad": uid, "name": members.get(uid, "")} for uid in state.get(key, [])]
+        team.setdefault("admins", [_person(state)])
+    team.update({key: state.get(key) for key in fields})
+    _save(tenant_id, state, team_setup=team)
+
+
+def _save_checklist(tenant_id, state, data):
+    """Screen 14: the starter checklist ticks, and how many items are done."""
+    workspace = TeamsWorkspace.objects.filter(tenant_id=tenant_id).first()
+    if not workspace:
+        return
+    ticks = {**(workspace.onboarding.get("checklist") or {})}
+    for _, code, _ in _starter_items(state):
+        key = f"chk_{code}"
+        if key in data:
+            done = data[key] == "true"
+            if (ticks.get(code) or {}).get("done") != done:
+                ticks[code] = {"done": done, "by": _person(state), "at": _now()}
+    _save(tenant_id, state, checklist=ticks)
+    evidence = _evidence(state)
+    flags = {code: tick["done"] for code, tick in ticks.items()}
+    count = sum(_item_done(code, evidence, flags) for _, code, _ in _starter_items(state))
+    _track(tenant_id, state, checklist_done=count, checklist_saved_at=timezone.now())
+    state["notice"] = f"✅ Checklist saved · {count} of {len(_starter_items(state))} done"
 
 
 def _save_organisation(tenant_id, state):

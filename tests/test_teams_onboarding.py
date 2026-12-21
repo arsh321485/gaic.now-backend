@@ -407,9 +407,9 @@ class Members:
     def json(self):
         return {
             "value": [
-                {"userId": "aad-1", "displayName": "Priya Sharma"},
-                {"userId": "aad-2", "displayName": "Sam Lee"},
-                {"userId": "aad-3", "displayName": "Alex Chen"},
+                {"userId": "aad-1", "displayName": "Priya Sharma", "email": "priya@contoso.com"},
+                {"userId": "aad-2", "displayName": "Sam Lee", "email": "sam@contoso.com"},
+                {"userId": "aad-3", "displayName": "Alex Chen", "email": "alex@contoso.com"},
             ]
         }
 
@@ -462,14 +462,17 @@ def test_trial_card_opens_iso_readiness(team):
 
 def test_people_lists_the_team_members(team):
     eleven = press(trial_started(), "⚙️ Set up your team and channels")
-    assert "setup · 3 of 4" in texts(eleven)
+    assert "Team setup 1 of 3" in texts(eleven)
+    assert title(eleven) == "Who should be involved?"
     compliance = next(b for b in eleven["body"] if b.get("id") == "compliance")
     assert [c["title"] for c in compliance["choices"]] == [
-        "@Alex Chen",
-        "@Priya Sharma (you)",
-        "@Sam Lee",
+        "Alex Chen · alex@contoso.com",
+        "Priya Sharma (you) · priya@contoso.com",
+        "Sam Lee · sam@contoso.com",
     ]
-    assert value_of(eleven, "default_role") == "contributor"
+    assert compliance["placeholder"] == "Select a person"
+    role = find_input(eleven, "default_role")
+    assert role["value"] == "" and role["placeholder"] == "Select a role" and role["isRequired"]
     assert "members" not in json.dumps(eleven["actions"])  # looked up again, not carried
 
 
@@ -484,44 +487,55 @@ def full_setup():
         default_role="viewer",
     )
     return press(
-        twelve, "Review ✅", reminders="30,7", digest="friday", privacy="public", welcome="false"
+        twelve, "Review ✅", remind="30,7", digest="friday", privacy="public", welcome="false"
     )
 
 
-def test_alerts_defaults_match_the_design(team):
+def test_alerts_start_empty_and_are_required(team):
     eleven = press(trial_started(), "⚙️ Set up your team and channels")
     twelve = press(
         eleven, "Next ➡️", compliance="", owners="", viewers="", default_role="contributor"
     )
-    assert "setup · 4 of 4" in texts(twelve)
-    assert value_of(twelve, "reminders") == "30,7,1"
-    assert value_of(twelve, "digest") == "monday"
-    assert value_of(twelve, "privacy") == "private"
+    assert "Team setup 2 of 3" in texts(twelve)
+    for input_id, placeholder in (
+        ("remind", "Select when to remind"),
+        ("digest", "Select a day"),
+        ("privacy", "Select who can see it"),
+    ):
+        picker = find_input(twelve, input_id)
+        assert picker["value"] == "" and picker["placeholder"] == placeholder
+    assert [c["title"] for c in find_input(twelve, "remind")["choices"]][0] == (
+        "30, 7 and 1 day before"
+    )
     assert value_of(twelve, "welcome") == "true"
+    again = press(twelve, "Review ✅", digest="monday", privacy="private")
+    assert "Select when to remind you." in texts(again)
 
 
 def test_summary_shows_everything_chosen(team):
     thirteen = full_setup()
-    assert title(thirteen) == "✅ Check your setup"
+    assert title(thirteen) == "Check your setup"
     body = texts(thirteen)
-    assert "Northwind Group" in body and "HQ 🇨🇳 China" in body
-    assert "🛡️ Compliance: Sam Lee" in body  # unknown ids dropped
-    assert "🧑‍💻 Owners: Alex Chen" in body and "👀 Viewers: _Nobody yet_" in body
-    assert "Everyone else: viewer" in body
-    assert "Reminders 30d, 7d · digest Friday · channels public · welcome messages off" in body
-    assert "#gaic-governance" not in body  # those channels are not created
+    assert "Northwind Group" in body and "Headquarters in China" in body
+    assert "Compliance team: Sam Lee" in body  # unknown ids dropped
+    assert "AI system owners: Alex Chen" in body and "Viewers: _Nobody yet_" in body
+    assert "Everyone else: Viewer" in body
+    assert "Reminders 30 and 7 days before" in body and "Weekly digest on Friday" in body
+    assert "ISO42001 Dashboard is public" in body and "Welcome messages off" in body
+    assert "China AI rules" in body and "ISO/IEC 42001" in body
+    assert "and invites the people above." in body
 
 
 def test_edit_from_summary_returns_to_summary(team):
-    people = press(full_setup(), "✏️ People")
+    people = press(full_setup(), "✏️ Edit people and roles")
     assert buttons(people)[0] == "Save ✅"
     back = press(
         people, "Save ✅", compliance="aad-1", owners="", viewers="", default_role="viewer"
     )
-    assert title(back) == "✅ Check your setup"
-    assert "🛡️ Compliance: Priya Sharma" in texts(back)
+    assert title(back) == "Check your setup"
+    assert "Compliance team: Priya Sharma" in texts(back)
 
-    organisation = press(back, "✏️ Organisation")
+    organisation = press(back, "✏️ Edit organisation")
     again = press(
         organisation, "Save ✅", org="", sector="technology", size="lt50", hq="cn", regions="cn"
     )
@@ -530,14 +544,13 @@ def test_edit_from_summary_returns_to_summary(team):
 
 def test_finish_saves_team_setup_and_shows_control_panel(team):
     fourteen = press(full_setup(), "🚀 Finish setup")
-    assert title(fourteen) == "Your AI compliance hub"
+    assert title(fourteen) == "Your AI compliance hub is open"
     body = texts(fourteen)
-    assert "Control panel" in body and "Northwind Group" in body
-    assert "Starter checklist · 0 of 7" in body and "Label AI-generated content" in body
-    assert "☐ Approve your AI policy" in body
-    assert "You are Admin" in body
+    assert "Setup complete" in body and "0 of 7 done" in body
+    assert '"title": "Label AI-generated content"' in body  # a checkbox in the checklist
+    assert "You are an admin" in body
     people_tile = '"text": "3"'  # Priya (admin), Sam, Alex
-    assert people_tile in body
+    assert people_tile in body and '"text": "Laws tracked"' in body
 
     saved = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["team_setup"]
     assert saved["compliance"] == [{"aad": "aad-2", "name": "Sam Lee"}]
@@ -550,14 +563,44 @@ def test_finish_saves_team_setup_and_shows_control_panel(team):
 
 def test_control_panel_buttons(team):
     fourteen = press(full_setup(), "🚀 Finish setup")
+    assert buttons(fourteen) == []  # only ← Back; the rest are in the card
     settings_card = press(fourteen, "⚙️ Settings")
     assert title(settings_card) == "⚙️ Settings"
     assert "Compliance by region" in texts(press(fourteen, "🌍 Region reports"))
     assert "Compliance level" in texts(press(fourteen, "📊 Compliance report"))
     assert "certification readiness" in texts(press(fourteen, "🏅 ISO 42001 readiness"))
-    assert title(press(fourteen, "📜 AI policy")) == "Your AI governance policy"
+    assert title(press(fourteen, "📜 AI policy")) == "Your AI governance policy is ready"
+    # People and roles opens team setup 1 of 3; Save comes back to the hub.
     people = press(fourteen, "👥 People and roles")
-    assert title(people) == "👥 People and roles"
+    assert title(people) == "Who should be involved?"
+    assert buttons(people)[0] == "Save ✅"
+    back = press(
+        people,
+        "Save ✅",
+        compliance="aad-2",
+        owners="",
+        viewers="aad-3",
+        default_role="contributor",
+    )
+    assert title(back) == "Your AI compliance hub is open"
+    saved = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["team_setup"]
+    assert saved["viewers"] == [{"aad": "aad-3", "name": "Alex Chen"}]
+    assert saved["owners"] == [] and saved["default_role"] == "contributor"
+
+
+def test_checklist_ticks_are_saved_from_the_hub(team):
+    fourteen = press(full_setup(), "🚀 Finish setup")
+    saved = press(fourteen, "💾 Save checklist", **{"chk_GOV-02": "true", "chk_TRN-02": "true"})
+    assert "✅ Checklist saved · 2 of 7 done" in texts(saved)
+    assert "2 of 7 done" in texts(saved)
+    ticks = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["checklist"]
+    assert ticks["GOV-02"]["done"] is True and ticks["GOV-02"]["by"]["name"] == "Priya Sharma"
+    assert TeamsSignup.objects.get(tenant_id=TENANT).checklist_done == 2
+
+    unticked = press(saved, "💾 Save checklist", **{"chk_GOV-02": "false"})
+    assert "1 of 7 done" in texts(unticked)
+    # The full checklist (screen 27) counts the ticks too.
+    assert title(press(unticked, "✅ Starter checklist")) == "✅ Starter checklist · 1 of 7 done"
 
 
 def test_people_fall_back_to_just_you_when_graph_fails(db):
@@ -565,7 +608,7 @@ def test_people_fall_back_to_just_you_when_graph_fails(db):
     with patch("apps.teams_bot.onboarding.bot_api.graph", return_value=Members(status=403)):
         eleven = press(trial_started(), "⚙️ Set up your team and channels")
     compliance = next(b for b in eleven["body"] if b.get("id") == "compliance")
-    assert [c["title"] for c in compliance["choices"]] == ["@Priya Sharma (you)"]
+    assert [c["title"] for c in compliance["choices"]] == ["Priya Sharma (you)"]
 
 
 def test_unknown_regions_are_ignored(db):
@@ -617,27 +660,26 @@ def with_dashboard():
     TeamsWorkspace.objects.filter(tenant_id=TENANT).update(dashboard_channel_id="19:dash@thread")
 
 
-def test_finishing_setup_posts_the_three_welcome_cards_once(team, posts):
+def test_finishing_setup_posts_the_welcome_card_once(team, posts):
     with_dashboard()
     thirteen = full_setup()
     press(thirteen, "🚀 Finish setup")
 
     cards = [call.args[3]["attachments"][0]["content"] for call in posts.call_args_list]
-    assert [call.args[2] for call in posts.call_args_list] == ["19:dash@thread"] * 3
-    assert "Welcome to your AI compliance hub!" in texts(cards[0])
-    assert "Northwind Group" in texts(cards[0])
-    assert buttons(cards[0]) == [
+    assert [call.args[2] for call in posts.call_args_list] == ["19:dash@thread"]
+    assert title(cards[0]) == "Welcome to your AI compliance hub"
+    assert "Channel ready" in texts(cards[0]) and "Share the report" in texts(cards[0])
+    assert body_buttons(cards[0]) == [
         "➕ Register AI system",
         "📊 Compliance report",
-        "📚 Regulation library",
     ]
-    assert "deadline reminders" in texts(cards[1])
-    assert buttons(cards[1]) == ["⏰ Upcoming deadlines"]
-    assert "Compliance reports land here." in texts(cards[2])
+    assert buttons(cards[0]) == ["📚 Regulation library"]
     assert TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["welcome_posted_at"]
+    signup = TeamsSignup.objects.get(tenant_id=TENANT)
+    assert signup.step == 15 and signup.welcome_posted_at and signup.completed
 
     press(thirteen, "🚀 Finish setup")  # finishing again, e.g. after an edit
-    assert posts.call_count == 3
+    assert posts.call_count == 1
 
 
 def test_welcome_card_buttons_open_the_compliance_report(team, posts):
@@ -651,7 +693,7 @@ def test_welcome_card_buttons_open_the_compliance_report(team, posts):
 
 def test_no_dashboard_channel_means_no_posts_but_setup_still_finishes(team, posts):
     fourteen = press(full_setup(), "🚀 Finish setup")
-    assert title(fourteen) == "Your AI compliance hub"
+    assert title(fourteen) == "Your AI compliance hub is open"
     posts.assert_not_called()
 
 
@@ -1037,8 +1079,8 @@ def test_starter_checklist_records_organisation_wide_evidence(team):
     assert body_buttons(checklist) == ["🧾 Record evidence", "➖ Not applicable"]
 
     panel = press(full_setup(), "🚀 Finish setup")
-    assert "Starter checklist · 6 of 7" in texts(panel)
-    assert "☑ Label AI-generated content" in texts(panel)
+    assert "6 of 7 done" in texts(panel)
+    assert '"title": "Label AI-generated content", "value": "true"' in texts(panel)
 
 
 def test_every_organisation_has_a_starter_checklist(db):
@@ -1196,9 +1238,9 @@ def test_welcome_posts_and_digest_go_back_to_the_control_panel(team, posts):
     press(full_setup(), "🚀 Finish setup")
     welcome = posts.call_args_list[0].args[3]["attachments"][0]["content"]
     assert welcome["actions"][0]["title"] == "← Back"
-    assert title(press(welcome, "← Back")) == "Your AI compliance hub"
+    assert title(press(welcome, "← Back")) == "Your AI compliance hub is open"
     digest = onboarding.digest_for(TENANT)
-    assert title(press(digest, "← Back")) == "Your AI compliance hub"
+    assert title(press(digest, "← Back")) == "Your AI compliance hub is open"
 
 
 def test_no_open_tasks_and_start_again(team):
@@ -1281,9 +1323,14 @@ def test_eu_hiring_system_is_high_risk(team):
 # --- people and roles, region reports (screens 32, 33, 39, 40) --------------------------
 
 
-def test_people_and_roles_from_the_control_panel(team):
-    fourteen = press(full_setup(), "🚀 Finish setup")
-    people = press(fourteen, "👥 People and roles")
+def people_and_roles():
+    """Screen 32, from Settings (the hub's People and roles opens team setup 1 of 3)."""
+    settings_card = press(press(full_setup(), "🚀 Finish setup"), "⚙️ Settings")
+    return press(settings_card, "👥 People and roles")
+
+
+def test_people_and_roles_from_settings(team):
+    people = people_and_roles()
     body = texts(people)
     assert title(people) == "👥 People and roles"
     assert "**🔑 Admin** (1)" in body and '"Priya Sharma"' in body
@@ -1292,13 +1339,12 @@ def test_people_and_roles_from_the_control_panel(team):
     assert "**👀 Viewer** (0)" in body and "Nobody yet" in body
     assert "Everyone else who uses iso42001ready gets the **viewer** role." in body
     assert buttons(people) == ["➕ Add or change people", "⬅️ Control panel"]
-    assert title(press(people, "⬅️ Control panel")) == "Your AI compliance hub"
+    assert title(press(people, "⬅️ Control panel")) == "Your AI compliance hub is open"
 
 
 def test_change_a_persons_role(team, posts):
     with_dashboard()
-    people = press(press(full_setup(), "🚀 Finish setup"), "👥 People and roles")
-    form = press(people, "➕ Add or change people")
+    form = press(people_and_roles(), "➕ Add or change people")
     inputs = {b["id"]: b for b in form["body"] if "id" in b}
     assert list(inputs) == ["people", "role", "notify"]
     assert [c["title"] for c in inputs["people"]["choices"]] == [
@@ -1321,10 +1367,7 @@ def test_change_a_persons_role(team, posts):
 
 
 def test_people_form_needs_someone_and_keeps_an_admin(team):
-    form = press(
-        press(press(full_setup(), "🚀 Finish setup"), "👥 People and roles"),
-        "➕ Add or change people",
-    )
+    form = press(people_and_roles(), "➕ Add or change people")
     again = press(form, "Save ✅", people="", role="viewer", notify="false")
     assert "Pick at least one person." in texts(again)
     again = press(form, "Save ✅", people="aad-1", role="viewer", notify="false")
@@ -1356,7 +1399,9 @@ def test_region_reports_score_each_region_and_open_its_report(team):
 
 
 def ai_policy():
-    return press(press(full_setup(), "🚀 Finish setup"), "📜 AI policy")
+    """Screen 34, from Settings → AI policy details → Create my policy."""
+    settings_card = press(press(full_setup(), "🚀 Finish setup"), "⚙️ Settings")
+    return press(press(settings_card, "📜 AI policy details"), "Create my policy 📜")
 
 
 def link(card, title_text):
@@ -1581,12 +1626,9 @@ def test_people_forms_explain_how_to_add_team_members(team):
     assert buttons(eleven) == ["Next ➡️", "➕ Add people to the team", "🔄 Refresh list"]
     add = next(a for a in eleven["actions"] if a["title"] == "➕ Add people to the team")
     assert add["type"] == "Action.OpenUrl" and add["url"].startswith("https://teams.microsoft.com/")
-    assert "setup · 3 of 4" in texts(press(eleven, "🔄 Refresh list"))
+    assert "Team setup 1 of 3" in texts(press(eleven, "🔄 Refresh list"))
 
-    form = press(
-        press(press(full_setup(), "🚀 Finish setup"), "👥 People and roles"),
-        "➕ Add or change people",
-    )
+    form = press(people_and_roles(), "➕ Add or change people")
     assert "Only members of the iso42001ready team are listed." in texts(form)
     assert buttons(form) == ["Save ✅", "➕ Add people to the team", "🔄 Refresh list"]
 
@@ -1731,7 +1773,14 @@ def test_screens_two_to_five_are_saved_one_by_one(db, no_teams_member_lookup):
     two = screen_two(db)
     assert not TeamsSignup.objects.exists()  # screen 1 saves nothing
 
-    three = press(two, "Continue to Microsoft Teams →", regions="cn,in", agree="true")
+    # Teams sends the filled-in email back with the other inputs.
+    three = press(
+        two,
+        "Continue to Microsoft Teams →",
+        regions="cn,in",
+        email=value_of(two, "email"),
+        agree="true",
+    )
     signup = signup_record()
     assert signup.step == 2 and signup.regions == ["cn", "in"]
     assert signup.email == "priya@contoso.com" and signup.email_source == "teams"
@@ -1793,7 +1842,8 @@ def test_screens_six_to_ten_are_saved_and_the_step_never_goes_back(team):
 
     ten = press(eight, "🚀 Start 14-day Pro trial")
     signup = signup_record()
-    assert signup.step == 10 and signup.completed and signup.trial_started_at
+    assert signup.step == 10 and signup.trial_started_at
+    assert not signup.completed  # completed when team setup finishes (screen 13)
     first_start = signup.trial_started_at
 
     press(ten, "← Back")  # back to screen 8: nothing goes backwards

@@ -57,7 +57,7 @@ class TeamsWorkspace(models.Model):
 
 class TeamsSignup(models.Model):
     """
-    One organisation's way through the Teams onboarding cards (screens 2 to 10): its
+    One organisation's way through the Teams onboarding cards (screens 2 to 15): its
     answers on screens 2 to 5 and when it reached each later step. The answers the
     rest of the app reads (setup, policy, trial) stay on TeamsWorkspace.onboarding.
     """
@@ -65,6 +65,7 @@ class TeamsSignup(models.Model):
     tenant_id = models.CharField(max_length=64, unique=True)
     # Furthest screen reached; Back never lowers it.
     step = models.PositiveSmallIntegerField(default=0)
+    # Team setup finished (Finish setup on screen 13).
     completed = models.BooleanField(default=False)
     # Screen 2
     regions = models.JSONField(default=list, blank=True)
@@ -90,6 +91,13 @@ class TeamsSignup(models.Model):
     last_policy_edit_at = models.DateTimeField(null=True, blank=True)
     compare_viewed_at = models.DateTimeField(null=True, blank=True)
     trial_started_at = models.DateTimeField(null=True, blank=True)
+    # Screens 11 to 15: team setup, the hub and the welcome post
+    people_saved_at = models.DateTimeField(null=True, blank=True)
+    alerts_saved_at = models.DateTimeField(null=True, blank=True)
+    setup_finished_at = models.DateTimeField(null=True, blank=True)
+    checklist_done = models.PositiveSmallIntegerField(default=0)
+    checklist_saved_at = models.DateTimeField(null=True, blank=True)
+    welcome_posted_at = models.DateTimeField(null=True, blank=True)
     # {"name", "aad"} of whoever pressed the last button
     updated_by = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
