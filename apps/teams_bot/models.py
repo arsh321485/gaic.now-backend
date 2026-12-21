@@ -124,3 +124,149 @@ class TeamsSignup(models.Model):
 
     def __str__(self):
         return f"{self.org or self.tenant_id} (step {self.step})"
+
+
+# --- AI systems, evidence, reviews, people, access requests, law updates ------------------
+# Each row also keeps the record as the Teams cards use it (`data`), so the cards read
+# exactly what they wrote; the other fields are there to list, filter and search.
+
+
+class AISystem(models.Model):
+    """One AI system an organisation registered (screen 19)."""
+
+    tenant_id = models.CharField(max_length=64, db_index=True)
+    system_id = models.CharField(max_length=64)
+    name = models.CharField(max_length=80, blank=True, default="")
+    owner_name = models.CharField(max_length=200, blank=True, default="")
+    review_status = models.CharField(max_length=20, blank=True, default="")
+    data = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "ai_systems"
+        constraints = [
+            models.UniqueConstraint(fields=["tenant_id", "system_id"], name="one_system_per_id")
+        ]
+
+    def __str__(self):
+        return f"{self.name or self.system_id} ({self.tenant_id})"
+
+
+class AIEvidence(models.Model):
+    """Evidence for one control, for one system ("" when organisation-wide)."""
+
+    tenant_id = models.CharField(max_length=64, db_index=True)
+    control = models.CharField(max_length=20)
+    system_id = models.CharField(max_length=64, blank=True, default="")
+    status = models.CharField(max_length=20, blank=True, default="")
+    data = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "ai_evidence"
+        verbose_name_plural = "AI evidence"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant_id", "control", "system_id"], name="one_record_per_control"
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.control} {self.status} ({self.system_id or 'organisation'})"
+
+
+class AIReview(models.Model):
+    """One review decision on a high-risk system: approved, changes or sent again."""
+
+    tenant_id = models.CharField(max_length=64, db_index=True)
+    system_id = models.CharField(max_length=64)
+    status = models.CharField(max_length=20)
+    note = models.TextField(blank=True, default="")
+    message = models.TextField(blank=True, default="")
+    by = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "ai_reviews"
+
+    def __str__(self):
+        return f"{self.system_id}: {self.status}"
+
+
+class TeamMember(models.Model):
+    """A person's role in an organisation's iso42001ready team."""
+
+    class Role(models.TextChoices):
+        ADMIN = "admins", "Admin"
+        COMPLIANCE = "compliance", "Compliance"
+        CONTRIBUTOR = "owners", "Contributor"
+        VIEWER = "viewers", "Viewer"
+
+    tenant_id = models.CharField(max_length=64, db_index=True)
+    aad = models.CharField(max_length=64)
+    name = models.CharField(max_length=200, blank=True, default="")
+    role = models.CharField(max_length=20, choices=Role.choices)
+    added_by = models.JSONField(default=dict, blank=True)
+    welcomed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "team_members"
+        constraints = [
+            models.UniqueConstraint(fields=["tenant_id", "aad"], name="one_role_per_person")
+        ]
+
+    def __str__(self):
+        return f"{self.name or self.aad}: {self.get_role_display()}"
+
+
+class AccessRequest(models.Model):
+    """Someone asking an admin for a higher role (screens 37 and 46)."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Waiting"
+        GRANTED = "granted", "Granted"
+        DECLINED = "declined", "Declined"
+
+    tenant_id = models.CharField(max_length=64, db_index=True)
+    aad = models.CharField(max_length=64)
+    name = models.CharField(max_length=200, blank=True, default="")
+    need = models.CharField(max_length=20, choices=TeamMember.Role.choices)
+    wanted = models.CharField(max_length=40, blank=True, default="")
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING)
+    decided_by = models.JSONField(default=dict, blank=True)
+    decided_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "access_requests"
+
+    def __str__(self):
+        return f"{self.name or self.aad} → {self.get_need_display()} ({self.status})"
+
+
+class LawUpdate(models.Model):
+    """
+    A law's library entry as last seen (tenant_id "") and, per organisation, the update
+    posted to it (once per change).
+    """
+
+    tenant_id = models.CharField(max_length=64, blank=True, default="", db_index=True)
+    law_code = models.CharField(max_length=40)
+    fingerprint = models.CharField(max_length=64)
+    changes = models.JSONField(default=list, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "law_updates"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant_id", "law_code", "fingerprint"], name="one_post_per_change"
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.law_code} {self.fingerprint[:8]} ({self.tenant_id or 'library'})"

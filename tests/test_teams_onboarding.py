@@ -6,12 +6,43 @@ import pytest
 from django.contrib.auth import get_user_model
 from django.test import Client
 
-from apps.teams_bot import onboarding
+from apps.teams_bot import onboarding, store
 from apps.teams_bot.models import TeamsSignup, TeamsWorkspace
 
 URL = "/api/v1/teams/bot/messages/"
 TENANT = "11111111-2222-3333-4444-555555555555"
 SERVICE = "https://smba.trafficmanager.net/in/"
+
+
+def stored():
+    """Everything saved for the organisation: onboarding with systems, evidence and people."""
+    return store.workspace_data(TENANT)
+
+
+@pytest.fixture(autouse=True)
+def fresh_reads():
+    """Each test reads the database afresh (cards keep what they read for one press)."""
+    onboarding._forget()
+    yield
+    onboarding._forget()
+
+
+@pytest.fixture(autouse=True)
+def no_channel_posts():
+    """Posts go through Microsoft; tests that check them use the `posts` fixture."""
+    with patch("apps.teams_bot.bot_api.post_to_channel"):
+        yield
+
+
+@pytest.fixture(autouse=True)
+def no_personal_chats():
+    """1:1 messages go through Microsoft; tests that check them patch this themselves."""
+    from apps.teams_bot import bot_api
+
+    real = bot_api.send_personal
+    with patch("apps.teams_bot.bot_api.send_personal") as chat:
+        chat.real = real
+        yield chat
 
 
 @pytest.fixture(autouse=True)
@@ -40,8 +71,11 @@ def all_actions(items):
         yield from all_actions(item.get("items", []))
 
 
-def press(card, title, **inputs):
-    """Press a button on `card` (sending `inputs`) and return the card Teams shows next."""
+def press(card, title, as_user=("aad-1", "Priya Sharma"), **inputs):
+    """
+    Press a button on `card` (sending `inputs`) and return the card Teams shows next.
+    `as_user` is who presses it: (Entra id, name).
+    """
     found = [*card["actions"], *all_actions(card["body"])]
     action = next(a for a in found if a.get("title") == title)
     data = {**action["data"]}
@@ -54,7 +88,7 @@ def press(card, title, **inputs):
         "id": "1700000000002",
         "replyToId": "1700000000001",
         "serviceUrl": SERVICE,
-        "from": {"id": "29:x", "name": "Priya Sharma", "aadObjectId": "aad-1"},
+        "from": {"id": "29:x", "name": as_user[1], "aadObjectId": as_user[0]},
         "conversation": {"id": "19:dash@thread.tacv2;messageid=1700000000001"},
         "channelData": {"tenant": {"id": TENANT}},
         "value": data,
@@ -211,7 +245,7 @@ def test_full_flow_one_to_five_and_saves_answers(db):
     assert "Pro trial" in texts(five)
     assert buttons(five) == ["⏩ Use defaults", "🚀 Start"]
 
-    saved = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding
+    saved = stored()
     signup = saved["signup"]
     assert signup["regions"] == ["cn", "in"] and signup["plan"] == "pro"
     assert signup["org"] == "Northwind Group" and signup["platform"] == "teams"
@@ -366,7 +400,7 @@ def test_create_my_policy_saves_setup_and_shows_pro_card(db):
     ]
     assert "#annex-c)" in texts(eight) and "ISO 42001 A.4.2 · A.6.2" in texts(eight)
 
-    setup = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["setup"]
+    setup = stored()["setup"]
     assert setup["org"] == "Northwind Group" and setup["sector"] == "financial"
     assert setup["regions"] == ["cn", "eu"] and setup["laws"] == ["cn"]
     assert setup["standards"] == ["iso42001", "nist-ai-rmf"]
@@ -388,7 +422,7 @@ def test_use_defaults_skips_the_forms(db):
     eight = press(press(screen_four(), "Accept ✓"), "⏩ Use defaults")
     assert title(eight) == "Your AI governance policy is ready"
 
-    saved = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding
+    saved = stored()
     assert saved["policy_created"]["used_defaults"] is True
     assert saved["setup"]["owner"] == "Head of Legal & Compliance"
     assert saved["setup"]["laws"] == ["cn", "in"]
@@ -442,7 +476,7 @@ def test_compare_plans_shows_what_pro_adds(team):
 
 def test_start_trial_shows_trial_started_and_saves_end_date(team):
     ten = trial_started()
-    trial = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["pro_trial"]
+    trial = stored()["pro_trial"]
     assert trial["name"] == "Priya Sharma" and trial["started_at"]
     assert f"until **{onboarding._long_date(trial['ends_on'])}**" in texts(ten)
     assert buttons(ten) == [
@@ -452,7 +486,7 @@ def test_start_trial_shows_trial_started_and_saves_end_date(team):
     ]
     # Starting again (e.g. from Compare plans) keeps the first trial and its end date.
     again = press(press(policy_written(), "⭐ Compare plans"), "🚀 Start 14-day Pro trial")
-    assert TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["pro_trial"] == trial
+    assert stored()["pro_trial"] == trial
     assert f"until **{onboarding._long_date(trial['ends_on'])}**" in texts(again)
 
 
@@ -553,7 +587,7 @@ def test_finish_saves_team_setup_and_shows_control_panel(team):
     people_tile = '"text": "3"'  # Priya (admin), Sam, Alex
     assert people_tile in body and '"text": "Laws tracked"' in body
 
-    saved = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["team_setup"]
+    saved = stored()["team_setup"]
     assert saved["compliance"] == [{"aad": "aad-2", "name": "Sam Lee"}]
     assert saved["owners"] == [{"aad": "aad-3", "name": "Alex Chen"}]
     assert saved["viewers"] == [] and saved["default_role"] == "viewer"
@@ -584,7 +618,7 @@ def test_control_panel_buttons(team):
         default_role="contributor",
     )
     assert title(back) == "Your AI compliance hub is open"
-    saved = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["team_setup"]
+    saved = stored()["team_setup"]
     assert saved["viewers"] == [{"aad": "aad-3", "name": "Alex Chen"}]
     assert saved["owners"] == [] and saved["default_role"] == "contributor"
 
@@ -594,7 +628,7 @@ def test_checklist_ticks_are_saved_from_the_hub(team):
     saved = press(fourteen, "💾 Save checklist", **{"chk_GOV-02": "true", "chk_TRN-02": "true"})
     assert "✅ Checklist saved · 2 of 7 done" in texts(saved)
     assert "2 of 7 done" in texts(saved)
-    ticks = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["checklist"]
+    ticks = stored()["checklist"]
     assert ticks["GOV-02"]["done"] is True and ticks["GOV-02"]["by"]["name"] == "Priya Sharma"
     assert TeamsSignup.objects.get(tenant_id=TENANT).checklist_done == 2
 
@@ -675,7 +709,7 @@ def test_finishing_setup_posts_the_welcome_card_once(team, posts):
         "📊 Compliance report",
     ]
     assert buttons(cards[0]) == ["📚 Regulation library"]
-    assert TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["welcome_posted_at"]
+    assert stored()["welcome_posted_at"]
     signup = TeamsSignup.objects.get(tenant_id=TENANT)
     assert signup.step == 15 and signup.welcome_posted_at and signup.completed
 
@@ -869,7 +903,7 @@ def test_register_needs_a_name_and_a_region(team):
     assert "Select your role for this system." in texts(again)
     again = assess(register(), sys_regions="")
     assert "Pick at least one region." in texts(again)
-    assert "systems" not in TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding
+    assert stored()["systems"] == []
 
 
 def test_assess_saves_the_system_and_shows_the_assessment(team):
@@ -893,7 +927,7 @@ def test_assess_saves_the_system_and_shows_the_assessment(team):
     assert body_buttons(twenty)[-2:] == ["🧾 Record evidence", "📊 Compliance report"]
     assert buttons(twenty) == ["✏️ Edit answers", "🎯 Gaps"]
 
-    [system] = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["systems"]
+    [system] = stored()["systems"]
     assert system["name"] == "CV Screening Assistant" and system["regions"] == ["cn"]
     assert system["owner"] == "aad-2" and system["owner_name"] == "Sam Lee"
     assert system["traits"] == ["personal_data", "chats"]
@@ -905,11 +939,11 @@ def test_pressing_assess_again_updates_the_same_system(team):
     nineteen = register()
     assess(nineteen)
     assess(nineteen, sys_name="CV Screener v2")
-    systems = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["systems"]
+    systems = stored()["systems"]
     assert [s["name"] for s in systems] == ["CV Screener v2"]
 
     assess(register())  # a new form is a new system
-    assert len(TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["systems"]) == 2
+    assert len(stored()["systems"]) == 2
 
 
 def test_assessment_flags_prohibited_practices_and_regions_without_laws(team):
@@ -920,13 +954,13 @@ def test_assessment_flags_prohibited_practices_and_regions_without_laws(team):
     assert "posted in ISO42001 Dashboard for review" in body
     assert "Laws for India are being added" in body
     assert "This use is banned" in body
-    [system] = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["systems"]
+    [system] = stored()["systems"]
     assert system["review"]["status"] == "pending"
 
 
 def test_owner_must_be_a_team_member(team):
     assess(register(), sys_owner="someone-else")
-    [system] = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["systems"]
+    [system] = stored()["systems"]
     assert system["owner"] == "aad-1"
 
 
@@ -958,7 +992,7 @@ def test_actions_without_china_only_close_iso_obligations(team):
 
 
 def evidence():
-    return TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding.get("evidence", [])
+    return stored().get("evidence", [])
 
 
 def body_buttons(card):
@@ -1316,7 +1350,7 @@ def test_back_retraces_the_screens_visited(team):
     assert title(press(press(tasks, "← Back"), "← Back")) == "CV Screening Assistant"
     # Going back never saves again: the system is saved once.
     press(twenty, "← Back")
-    assert len(TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["systems"]) == 1
+    assert len(stored()["systems"]) == 1
 
 
 def test_welcome_posts_and_digest_go_back_to_the_control_panel(team, posts):
@@ -1429,11 +1463,16 @@ def test_people_and_roles_from_settings(team):
     assert "**🧑‍💻 Contributor** (1)" in body and '"Alex Chen"' in body
     assert "**👀 Viewer** (0)" in body and "Nobody yet" in body
     assert "Everyone else who uses iso42001ready gets the **viewer** role." in body
-    assert buttons(people) == ["➕ Add or change people", "⬅️ Control panel"]
+    assert buttons(people) == [
+        "➕ Add or change people",
+        "🔑 Access requests",
+        "👋 Welcome message",
+        "⬅️ Control panel",
+    ]
     assert title(press(people, "⬅️ Control panel")) == "Your AI compliance hub is open"
 
 
-def test_change_a_persons_role(team, posts):
+def test_change_a_persons_role(team, posts, no_personal_chats):
     with_dashboard()
     form = press(people_and_roles(), "➕ Add or change people")
     inputs = {b["id"]: b for b in form["body"] if "id" in b}
@@ -1450,11 +1489,15 @@ def test_change_a_persons_role(team, posts):
     body = texts(saved)
     assert "✓ **Alex Chen** now has the **compliance** role." in body
     assert "**🛡️ Compliance** (2)" in body and "**🧑‍💻 Contributor** (0)" in body
-    team_setup = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["team_setup"]
+    team_setup = stored()["team_setup"]
     assert [p["name"] for p in team_setup["compliance"]] == ["Sam Lee", "Alex Chen"]
     assert team_setup["owners"] == [] and team_setup["finished_at"]
-    welcome = posts.call_args.args[3]
-    assert welcome["text"] == "👋 Welcome to iso42001ready, Alex Chen!"
+    texts_posted = [c.args[3].get("text") for c in posts.call_args_list]
+    assert "👋 Welcome to iso42001ready, Alex Chen!" in texts_posted
+    # Alex also gets the welcome message for their role in a 1:1 chat (screen 47).
+    card = no_personal_chats.call_args.args[4]["attachments"][0]["content"]
+    assert title(card) == "Welcome to Northwind Group's AI compliance hub"
+    assert "Hi Alex Chen, you are on the Compliance team" in texts(card)
 
 
 def test_people_form_needs_someone_and_keeps_an_admin(team):
@@ -1541,7 +1584,7 @@ def test_mark_the_policy_as_approved(team):
     approved = press(ai_policy(), "🧾 Mark the policy as approved")
     assert "✓ Approved by Board of Directors on" in texts(approved)
     assert "🧾 Mark the policy as approved" not in buttons(approved)
-    saved = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["policy_approved"]
+    saved = stored()["policy_approved"]
     assert saved["name"] == "Priya Sharma" and saved["approver"] == "Board of Directors"
 
 
@@ -1577,8 +1620,8 @@ def test_edit_a_policy_section_and_restore_it(team):
 
     restored = press(form, "Save and update", restore="true")
     assert "is back to the iso42001ready text." in texts(restored)
-    assert "policy_edits" in TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding
-    assert TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["policy_edits"] == {}
+    assert "policy_edits" in stored()
+    assert stored()["policy_edits"] == {}
 
 
 def test_document_control_fields_are_edited_one_by_one(team):
@@ -1589,7 +1632,7 @@ def test_document_control_fields_are_edited_one_by_one(team):
     inputs = {b["id"]: b for b in form["body"] if "id" in b}
     assert inputs["b1_0"]["value"] == "NG-GRP-POL-AI-001"
     press(form, "Save and update", b1_1="Version 1.0", restore="false")
-    edit = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["policy_edits"]
+    edit = stored()["policy_edits"]
     assert edit["document-control"]["blocks"][1][2][1] == ["Version", "Version 1.0"]
 
 
@@ -1619,7 +1662,7 @@ def test_change_policy_details(team):
         entities="Northwind Shanghai, China, software",
     )
     assert title(card) == "Your AI governance policy"
-    setup = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["setup"]
+    setup = stored()["setup"]
     assert setup["owner"] == "Chief Risk Officer" and setup["approver"] == "leadership"
     page = open_link(link(card, "📄 Open the policy")).content.decode()
     assert "Chief Risk Officer" in page and "Senior leadership team" in page
@@ -1901,7 +1944,7 @@ def test_a_changed_email_is_saved_as_typed_and_a_bad_one_is_refused(db, no_teams
 def test_screens_six_to_ten_are_saved_and_the_step_never_goes_back(team):
     six = press(press(screen_four(), "Accept ✓"), "🚀 Start")
     seven = press(six, "Next ➡️", org="Northwind Group", sector="financial", size="250-999", hq="cn")
-    setup = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["setup"]
+    setup = stored()["setup"]
     assert (setup["sector"], setup["size"], setup["hq"]) == ("financial", "250-999", "cn")
     assert signup_record().step == 6 and signup_record().setup_saved_at
 
@@ -1976,14 +2019,14 @@ def test_edit_answers_changes_the_same_system(team):
         sys_banned="",
     )
     assert title(again) == "CV Screener v2"
-    systems = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["systems"]
+    systems = stored()["systems"]
     assert [s["name"] for s in systems] == ["CV Screener v2"]
     assert systems[0]["traits"] == ["personal_data"]  # a cleared choice is saved as cleared
 
 
 def test_banned_uses_are_saved_on_their_own(team):
     assess(register(), sys_traits="chats", sys_banned="social_scoring,not-a-use")
-    [system] = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["systems"]
+    [system] = stored()["systems"]
     assert system["traits"] == ["chats"] and system["banned"] == ["social_scoring"]
 
 
@@ -1992,7 +2035,7 @@ def test_high_risk_review_is_posted_once(team, posts):
     nineteen = register()
     twenty = assess(nineteen, sys_regions="eu")
     assert "This is a high-risk system, so it has been posted in" in texts(twenty)
-    [system] = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["systems"]
+    [system] = stored()["systems"]
     assert system["review"]["status"] == "pending" and system["review"]["tier"] == "High risk"
     card = posts.call_args.args[3]["attachments"][0]["content"]
     assert "Review needed" in texts(card) and "CV Screening Assistant" in texts(card)
@@ -2165,7 +2208,7 @@ def test_the_whole_flow_from_screen_one_to_the_library(team, posts):
     # Back from the assessment opens the saved system's answers to change.
     assert title(press(twenty, "← Back")) == "Edit CV Screening Assistant"
 
-    saved = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding
+    saved = stored()
     assert saved["signup"]["org"] == "Northwind Group" and saved["setup"]["sector"] == "financial"
     assert saved["team_setup"]["default_role"] == "viewer" and saved["pro_trial"]
     assert [s["name"] for s in saved["systems"]] == ["CV Screening Assistant"]
@@ -2200,8 +2243,10 @@ def test_review_approve_tells_the_owner(team):
     assert "Approved by Priya Sharma. Sam Lee has been told." in texts(approved)
     service_url, tenant, channel, aad, message = dm.call_args.args
     assert (aad, tenant) == ("aad-2", TENANT)
-    assert message["text"] == "✅ **CV Screening Assistant** was approved by Priya Sharma."
-    [system] = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["systems"]
+    outcome = message["attachments"][0]["content"]  # the review outcome (screen 45)
+    assert title(outcome) == "CV Screening Assistant was approved"
+    assert "Sent to Sam Lee, the business owner." in texts(outcome)
+    [system] = stored()["systems"]
     assert system["review"]["status"] == "approved" and system["review"]["by"]["aad"] == "aad-1"
     assert [h["status"] for h in system["review_history"]] == ["approved"]
     signup = TeamsSignup.objects.get(tenant_id=TENANT)
@@ -2222,12 +2267,13 @@ def test_request_changes_needs_a_note_and_review_again_reopens(team):
             changed = press(review, "📨 Send", review_note="Add a human check")
     assert title(changed) == "Changes requested: CV Screening Assistant"
     assert "“Add a human check”" in texts(changed)
-    assert "asked for changes to **CV Screening Assistant**: Add a human check" in json.dumps(
-        channel.call_args.args[3], ensure_ascii=False
-    )  # the 1:1 message failed, so it went to the channel
+    # The 1:1 message failed, so the outcome went to the channel.
+    posted = channel.call_args.args[3]["attachments"][0]["content"]
+    assert title(posted) == "CV Screening Assistant needs changes"
+    assert "“Add a human check”" in texts(posted)
     reopened = press(changed, "↺ Review again")
     assert title(reopened) == "Review needed: CV Screening Assistant"
-    [system] = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["systems"]
+    [system] = stored()["systems"]
     assert [h["status"] for h in system["review_history"]] == ["changes", "pending"]
 
 
@@ -2235,10 +2281,11 @@ def test_only_admins_and_compliance_decide(team):
     high_risk_system()
     TeamsWorkspace.objects.filter(tenant_id=TENANT).update(
         onboarding={
-            **TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding,
+            **stored(),
             "team_setup": {"admins": [{"aad": "aad-3", "name": "Alex Chen"}], "compliance": []},
         }
     )
+    onboarding._forget()  # the team was changed straight in the database
     card = onboarding.review_card(
         onboarding._rehydrate({"tenant": TENANT, "aad": "aad-1", "name": "Priya Sharma"})
     )
@@ -2317,8 +2364,8 @@ def test_daily_job_posts_each_reminder_once(db):
         patch("apps.teams_bot.onboarding.timezone.localdate", return_value=date(2025, 8, 2)),
         patch("apps.teams_bot.bot_api.post_to_channel") as post,
     ):
-        assert onboarding.run_daily() == {"reminders": 1, "digests": 0}
-        assert onboarding.run_daily() == {"reminders": 0, "digests": 0}  # already sent
+        assert onboarding.run_daily() == {"reminders": 1, "digests": 0, "law_updates": 0}
+        assert onboarding.run_daily() == {"reminders": 0, "digests": 0, "law_updates": 0}
     card = post.call_args.args[3]["attachments"][0]["content"]
     assert title(card) == "China AI rules: 30 days to go"
     assert post.call_args.args[2] == "19:dash@thread"
@@ -2352,7 +2399,7 @@ def test_daily_endpoint_needs_the_secret(db, settings):
     assert res.status_code == 200 and res.json() == {"reminders": 2, "digests": 1}
 
 
-def test_personal_message_finds_the_member_and_opens_a_chat():
+def test_personal_message_finds_the_member_and_opens_a_chat(no_personal_chats):
     from apps.teams_bot import bot_api
 
     calls = []
@@ -2365,9 +2412,239 @@ def test_personal_message_finds_the_member_and_opens_a_chat():
             return {"id": "a:chat"}
         return {}
 
+    send = no_personal_chats.real
     with patch("apps.teams_bot.bot_api._connector", connector):
-        bot_api.send_personal(SERVICE, TENANT, "19:dash@thread", "aad-2", {"text": "hi"})
+        send(SERVICE, TENANT, "19:dash@thread", "aad-2", {"text": "hi"})
         with pytest.raises(bot_api.BotApiError):
-            bot_api.send_personal(SERVICE, TENANT, "19:dash@thread", "aad-9", {"text": "hi"})
+            send(SERVICE, TENANT, "19:dash@thread", "aad-9", {"text": "hi"})
     assert calls[1][2]["members"] == [{"id": "29:sam"}] and calls[1][2]["tenantId"] == TENANT
     assert calls[2][:2] == ("POST", "/a%3Achat/activities")
+
+
+# --- the tables: ai_systems, ai_evidence, ai_reviews, team_members ----------------------
+
+
+def test_systems_evidence_and_people_live_in_their_own_tables(team):
+    from apps.teams_bot.models import AIEvidence, AIReview, AISystem, TeamMember
+
+    press(full_setup(), "🚀 Finish setup")  # Sam on compliance, Alex an owner
+    twenty = high_risk_system()
+    press(press(twenty, "🧾 Record evidence"), "Save ✅", ev_control="IMP-01", ev_status="planned")
+    review = press(
+        press(press(full_setup(), "🚀 Finish setup"), "🗂️ Your AI systems"),
+        "🔎 CV Screening Assistant",
+    )
+    press(review, "✅ Approve")
+
+    [system] = AISystem.objects.filter(tenant_id=TENANT)
+    assert system.name == "CV Screening Assistant" and system.owner_name == "Sam Lee"
+    assert system.review_status == "approved" and system.data["regions"] == ["eu"]
+    [record] = AIEvidence.objects.filter(tenant_id=TENANT)
+    assert (record.control, record.status, record.system_id) == (
+        "IMP-01",
+        "planned",
+        system.system_id,
+    )
+    [decision] = AIReview.objects.filter(tenant_id=TENANT)
+    assert decision.status == "approved" and decision.message.startswith("✅ **CV Screening")
+    roles = {m.name: m.role for m in TeamMember.objects.filter(tenant_id=TENANT)}
+    assert roles == {"Priya Sharma": "admins", "Sam Lee": "compliance", "Alex Chen": "owners"}
+    # The workspace no longer holds the lists; the cards still read them as before.
+    raw = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding
+    assert "systems" not in raw and "evidence" not in raw and "compliance" not in raw["team_setup"]
+    assert [s["name"] for s in stored()["systems"]] == ["CV Screening Assistant"]
+
+
+def test_migration_copies_saved_lists_into_the_tables(db):
+    import importlib
+
+    from django.apps import apps as django_apps
+
+    from apps.teams_bot.models import AIEvidence, AISystem, TeamMember
+
+    TeamsWorkspace.objects.create(
+        tenant_id=TENANT,
+        onboarding={
+            "systems": [{"id": "s1", "name": "Chatbot", "owner_name": "Sam"}],
+            "evidence": [{"control": "GOV-02", "system": "", "status": "implemented"}],
+            "team_setup": {"digest": "monday", "compliance": [{"aad": "aad-2", "name": "Sam"}]},
+        },
+    )
+    migration = importlib.import_module("apps.teams_bot.migrations.0012_copy_into_tables")
+    migration.copy_into_tables(django_apps, None)
+    assert AISystem.objects.get(tenant_id=TENANT).name == "Chatbot"
+    assert AIEvidence.objects.get(tenant_id=TENANT).status == "implemented"
+    assert TeamMember.objects.get(tenant_id=TENANT).role == "compliance"
+    raw = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding
+    assert raw["before_tables"]["systems"][0]["name"] == "Chatbot"  # kept, nothing lost
+    assert raw["team_setup"] == {"digest": "monday"} and "systems" not in raw
+    assert stored()["team_setup"]["compliance"] == [{"aad": "aad-2", "name": "Sam"}]
+
+
+# --- roles, plans and screens 45 to 54 ----------------------------------------------------
+# After full_setup: Priya (aad-1) is an admin, Sam (aad-2) on compliance, Alex (aad-3) a
+# contributor, and everyone else a viewer.
+
+BOB = ("aad-9", "Bob Viewer")
+ALEX = ("aad-3", "Alex Chen")
+
+
+def hub():
+    return press(full_setup(), "🚀 Finish setup")
+
+
+def buttons_all(card):
+    return [*buttons(card), *[t for t in body_buttons(card) if t]]
+
+
+def test_a_viewer_asks_for_access_and_an_admin_gives_it(team, no_personal_chats):
+    from apps.teams_bot.models import AccessRequest, TeamMember
+
+    with_dashboard()  # where 1:1 messages find people
+    fourteen = hub()
+    needed = press(fourteen, "➕ Register AI system", as_user=BOB)
+    assert title(needed) == "That needs the Contributor role"
+    assert '"title": "Who decides", "value": "Priya Sharma"' in texts(needed)
+    sent = press(needed, "🙋 Request access", as_user=BOB)
+    assert title(sent) == "Your request was sent"
+    [req] = AccessRequest.objects.filter(tenant_id=TENANT)
+    assert (req.aad, req.need, req.status) == ("aad-9", "owners", "pending")
+    assert no_personal_chats.call_args.args[3] == "aad-1"  # the admin is told
+    press(needed, "🙋 Request access", as_user=BOB)  # asking twice makes one request
+    assert AccessRequest.objects.filter(tenant_id=TENANT).count() == 1
+
+    people = press(press(fourteen, "⚙️ Settings"), "👥 People and roles")
+    requests = press(people, "🔑 Access requests")
+    assert title(requests) == "Access requests" and "One person is waiting" in texts(requests)
+    given = press(requests, "✅ Give Contributor")
+    assert "Bob Viewer now has the Contributor role and has been told." in texts(given)
+    assert TeamMember.objects.get(tenant_id=TENANT, aad="aad-9").role == "owners"
+    assert no_personal_chats.call_args.args[3] == "aad-9"
+    assert title(press(fourteen, "➕ Register AI system", as_user=BOB)) == "Register an AI system"
+
+    undone = press(given, "↩️ Undo")
+    assert "One person is waiting" in texts(undone)
+    assert not TeamMember.objects.filter(tenant_id=TENANT, aad="aad-9").exists()
+    declined = press(undone, "Decline")
+    assert "Declined. Bob Viewer stays a Viewer." in texts(declined)
+    again = press(fourteen, "➕ Register AI system", as_user=BOB)
+    assert "An admin declined this request" in texts(again)
+    assert "Ask again" in buttons_all(again)
+
+
+def test_the_card_does_not_decide_who_presses(team):
+    fourteen = hub()  # made for Priya, the admin
+    assert title(press(fourteen, "⚙️ Settings", as_user=BOB)) == "That needs the Admin role"
+
+
+def test_a_contributor_has_a_home_not_the_control_panel(team):
+    hub()
+    assess(register(), sys_owner="aad-3")
+    home = onboarding.home_card(
+        onboarding._rehydrate({"tenant": TENANT, "aad": "aad-3", "name": "Alex Chen"})
+    )
+    body = texts(home)
+    assert title(home) == "Hi Alex Chen" and "You are a Contributor" in body
+    assert "**CV Screening Assistant**" in body and "DO THIS NEXT" in body
+    assert "Review high-risk AI systems" in body and "Open the control panel" in body
+    panel = press(home, "🔒 Open the control panel", as_user=ALEX)
+    assert title(panel) == "That needs the Compliance role"
+
+
+def test_the_control_panel_for_admins(team):
+    panel = press(hub(), "🧭 Control panel")
+    assert title(panel) == "Control panel"
+    body = texts(panel)
+    assert '"text": "People"' in body and '"text": "Waiting for you"' in body
+    assert "Team setup is not finished" not in body
+    manage = [t for t in body_buttons(panel) if t and t.startswith("🧭 ")]
+    assert len(manage) == 8
+    assert title(press(panel, "🧭 AI systems")) == "Your AI systems"
+
+
+def test_welcome_message_for_each_role(team):
+    people = press(press(hub(), "⚙️ Settings"), "👥 People and roles")
+    welcome = press(people, "👋 Welcome message")
+    assert title(welcome) == "Welcome to Northwind Group's AI compliance hub"
+    assert "Hi Priya Sharma, you are an Admin" in texts(welcome)
+    alex = press(welcome, "👀 Preview", person="aad-3")
+    assert "Hi Alex Chen, you are a Contributor" in texts(alex)
+    assert "🔒 Review high-risk AI systems · needs a higher role" in texts(alex)
+
+
+def test_free_plan_keeps_pro_features_locked(db):
+    TeamsWorkspace.objects.create(
+        tenant_id=TENANT,
+        team_id="team-1",
+        status="ready",
+        onboarding={"signup": {"plan": "free", "org": "Northwind Group", "regions": ["cn"]}},
+    )
+    locked = register()
+    assert title(locked) == "The AI system register is part of Pro"
+    assert "Only an admin can start the trial." in texts(locked)
+    free = onboarding.free_plan_card(onboarding._rehydrate({"tenant": TENANT}))
+    assert title(free) == "Your Free plan" and "Create your AI policy" in texts(free)
+    assert len([t for t in body_buttons(free) if t and t.startswith("🔒 ")]) == 4
+    trial = press(locked, "🚀 Start 14-day Pro trial")
+    assert title(trial) == "Your 14-day Pro trial has started"
+    assert title(register()) == "Register an AI system"  # unlocked now
+
+
+def test_review_outcome_and_sending_again(team, no_personal_chats):
+    with_dashboard()  # where 1:1 messages find people
+    high_risk_system()
+    review = press(press(hub(), "🗂️ Your AI systems"), "🔎 CV Screening Assistant")
+    press(review, "📨 Send", review_note="Add a human check")
+    outcome = no_personal_chats.call_args.args[4]["attachments"][0]["content"]
+    assert title(outcome) == "CV Screening Assistant needs changes"
+    assert "Returned to Sam Lee, the business owner." in texts(outcome)
+    assert "WHAT NEEDS TO CHANGE" in texts(outcome) and "Add a human check" in texts(outcome)
+    again = press(outcome, "📨 Send for review again", as_user=("aad-2", "Sam Lee"))
+    assert title(again) == "CV Screening Assistant is in review"
+    assert stored()["systems"][0]["review"]["status"] == "pending"
+
+
+def test_approve_with_a_message_to_the_owner(team, no_personal_chats):
+    from apps.teams_bot.models import AIReview
+
+    with_dashboard()  # where 1:1 messages find people
+    high_risk_system()
+    review = press(press(hub(), "🗂️ Your AI systems"), "🔎 CV Screening Assistant")
+    press(review, "✅ Approve", owner_message="Thanks, all good")
+    outcome = no_personal_chats.call_args.args[4]["attachments"][0]["content"]
+    assert "Thanks, all good" in texts(outcome)
+    assert AIReview.objects.get(tenant_id=TENANT).message.endswith("Thanks, all good")
+
+
+def test_law_updates_are_posted_once_when_the_library_changes(db):
+    from datetime import date
+
+    from apps.teams_bot import regulations
+
+    daily_workspace(reminders=[])
+    with (
+        patch("apps.teams_bot.onboarding.timezone.localdate", return_value=date(2025, 8, 2)),
+        patch("apps.teams_bot.bot_api.post_to_channel") as post,
+    ):
+        assert onboarding.run_daily()["law_updates"] == 0  # first look: nothing to compare
+        law = regulations.BY_CODE["cn-genai-measures"]
+        with patch.dict(law, {"summary": "A new summary"}):
+            assert onboarding.run_daily()["law_updates"] == 1
+            assert onboarding.run_daily()["law_updates"] == 0
+    card = post.call_args.args[3]["attachments"][0]["content"]
+    assert title(card) == "China AI rules was updated"
+    assert '"title": "What changed", "value": "summary"' in texts(card)
+
+
+def test_control_catalogue_filters_and_opens_a_control(team):
+    controls = press(hub(), "🧩 Control catalogue")
+    assert title(controls) == "Control catalogue"
+    assert "29 controls that cover every law at once." in texts(controls)
+    need = press(controls, "Needs evidence")
+    assert "● Needs evidence" in body_buttons(need)
+    opened = press(controls, "🧩 AI policy & acceptable-use standard")
+    assert '"title": "ISO 42001", "value": "Cl. 5, A.2, A.9"' in texts(opened)
+    form = press(opened, "Record evidence")
+    assert find_input(form, "ev_control")["value"] == "GOV-02"
+    found = press(controls, "🔎 Search", ctl_find="nothing-like-this")
+    assert "No control matches." in texts(found)

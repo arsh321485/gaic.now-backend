@@ -16,7 +16,7 @@ from django.http import HttpResponse
 from django.utils import timezone
 from django.views.decorators.http import require_GET
 
-from . import policy, regulations
+from . import policy, regulations, store
 from .models import TeamsWorkspace
 
 SALT = "gaic.now.teams.documents"
@@ -106,8 +106,7 @@ def _blocks_html(blocks):
 
 
 def _organisation(tenant_id):
-    workspace = TeamsWorkspace.objects.filter(tenant_id=tenant_id).first()
-    return workspace.onboarding if workspace else {}
+    return store.workspace_data(tenant_id)
 
 
 def _details(saved):
@@ -421,6 +420,9 @@ def document(request, token):
     except signing.BadSignature:
         return HttpResponse("Not found.", status=404)
     tenant_id, kind = claim.get("t", ""), claim.get("k")
+    from . import onboarding
+
+    onboarding._forget()  # read this organisation afresh
     if kind not in KINDS or not TeamsWorkspace.objects.filter(tenant_id=tenant_id).exists():
         return HttpResponse("Not found.", status=404)
     if kind in FILES:

@@ -32,8 +32,8 @@ from django.db import IntegrityError
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from . import bot_api, documents, policy, regulations
-from .models import TeamsSignup, TeamsWorkspace
+from . import bot_api, documents, policy, regulations, store
+from .models import AccessRequest, AIReview, LawUpdate, TeamMember, TeamsSignup, TeamsWorkspace
 
 logger = logging.getLogger(__name__)
 
@@ -110,6 +110,12 @@ SLIM_KEYS = (
     "rdate",
     "sys_filter",
     "sys_find",
+    "want",
+    "feature",
+    "person",
+    "ctl_filter",
+    "ctl_find",
+    "control_open",
 )
 
 
@@ -279,6 +285,15 @@ def _hero(step, title, subtitle, *below, icon=None, background="hero"):
 
 # Hero progress pictures other than "Step n of 5": (picture, alt text).
 PROGRESS = {
+    "outcome": ("done-outcome", "Outcome"),
+    "people": ("done-people", "People"),
+    "access": ("done-access", "Access"),
+    "welcome": ("done-welcome", "Welcome"),
+    "admin": ("done-admin", "Admin"),
+    "home": ("done-home", "Home"),
+    "free": ("done-free", "Free plan"),
+    "law": ("done-law", "Law update"),
+    "controls": ("done-controls", "Controls"),
     "deadlines": ("done-deadlines", "Deadlines"),
     "reminder": ("done-reminder", "Reminder"),
     "digest": ("done-digest", "Weekly digest"),
@@ -1714,6 +1729,9 @@ def control_panel_card(state, error=None):
         _go("📋 My tasks", 23, state, keep_inputs=False),
         _go("🗂️ Your AI systems", 44, state, keep_inputs=False),
         _go("⏰ Deadlines", 30, state, keep_inputs=False),
+        _go("🧭 Control panel", 48, state, keep_inputs=False),
+        _go("🏠 Your home", 49, state, keep_inputs=False),
+        _go("🧩 Control catalogue", 54, state, keep_inputs=False),
         _go("🗺️ Region briefing", 18, state, keep_inputs=False),
         _go("🌍 Region reports", 33, state, keep_inputs=False),
         _go("🏅 ISO 42001 readiness", 26, state, keep_inputs=False),
@@ -3190,7 +3208,7 @@ def _save_system(tenant_id, state, service_url=""):
     if not workspace:
         logger.warning("AI system registered for unknown tenant %s", tenant_id)
         return
-    saved = workspace.onboarding.get("systems", [])
+    saved = _saved({"tenant": tenant_id}).get("systems", [])
     before = next((s for s in saved if s.get("id") == state.get("sys_id")), {})
     system = {
         **{key.removeprefix("sys_"): state.get(key) for key in SYSTEM_FIELDS},
@@ -3202,7 +3220,7 @@ def _save_system(tenant_id, state, service_url=""):
     highest, _, _ = _system_tier(state)
     review = before.get("review")
     if highest in HIGH_TIERS and not review:
-        team = workspace.onboarding.get("team_setup") or {}
+        team = _saved({"tenant": tenant_id}).get("team_setup") or {}
         review = {
             "status": "pending",
             "tier": highest,
@@ -3270,8 +3288,7 @@ def _workspace(state):
 
 def _evidence(state):
     """{(control, system id or ""): record} recorded for the organisation."""
-    workspace = _workspace(state)
-    records = (workspace.onboarding if workspace else {}).get("evidence", [])
+    records = _saved(state).get("evidence", [])
     return {(r.get("control"), r.get("system", "")): r for r in records}
 
 
@@ -3292,8 +3309,7 @@ def _system_state(system):
 def _with_latest_system(state):
     """Without a system on the card (e.g. from the control panel), use the latest one."""
     if not state.get("sys_id"):
-        workspace = _workspace(state)
-        systems = (workspace.onboarding if workspace else {}).get("systems", [])
+        systems = _saved(state).get("systems", [])
         if systems:
             state.update(_system_state(systems[-1]))
     return state
@@ -3660,7 +3676,7 @@ def _save_evidence(tenant_id, state):
     key = (record["control"], record["system"])
     records = [
         r
-        for r in workspace.onboarding.get("evidence", [])
+        for r in _saved({"tenant": tenant_id}).get("evidence", [])
         if (r.get("control"), r.get("system", "")) != key
     ]
     _save(tenant_id, state, evidence=[*records, record])
@@ -3701,9 +3717,23 @@ def _readiness(percent):
     return "Ready for audit"
 
 
+# What _saved read, per organisation, for the button press being answered (cleared at
+# the start of each press and on every save).
+_cache = threading.local()
+
+
 def _saved(state):
-    workspace = _workspace(state)
-    return workspace.onboarding if workspace else {}
+    """Everything saved for the organisation: onboarding, plus systems, evidence, people."""
+    tenant = state.get("tenant", "")
+    cached = getattr(_cache, "saved", {})
+    if tenant not in cached:
+        cached[tenant] = store.workspace_data(tenant)
+        _cache.saved = cached
+    return cached[tenant]
+
+
+def _forget():
+    _cache.saved = {}
 
 
 def _control_scores(evidence):
@@ -4375,6 +4405,8 @@ def _roles_body(state, team_setup):
 def _people_buttons(state):
     return [
         _go("➕ Add or change people", 39, state, primary=True, keep_inputs=False),
+        _go("🔑 Access requests", 46, state, keep_inputs=False),
+        _go("👋 Welcome message", 47, state, keep_inputs=False),
         _go("⬅️ Control panel", 14, state, keep_inputs=False),
     ]
 
@@ -4487,6 +4519,12 @@ def _save_people(tenant_id, state, service_url):
     if state.get("notify"):
         names = [members.get(uid, "") for uid in state["people"]]
         _in_background(_welcome_people, service_url, tenant_id, names)
+        for uid in state["people"]:
+            card = show(47, {**_portable(state), "person": uid})
+            _in_background(_tell, service_url, tenant_id, uid, "", bot_api.card_activity(card))
+        TeamMember.objects.filter(tenant_id=tenant_id, aad__in=state["people"]).update(
+            welcomed_at=timezone.now()
+        )
 
 
 def _welcome_people(service_url, tenant_id, names):
@@ -4643,19 +4681,20 @@ def review_card(state, error=None):
     allowed = _can_decide(state)
     if status == "pending" and allowed:
         body += [
+            _form_label("Message to the owner"),
+            _field(
+                "owner_message",
+                "",
+                multiline=True,
+                placeholder="Optional: anything they should know",
+                max_length=1000,
+            ),
             _hint(f"{owner} will get this note."),
             {
                 "type": "ActionSet",
                 "spacing": "Medium",
                 "actions": [
-                    _go(
-                        "✅ Approve",
-                        "review_approve",
-                        system_state,
-                        primary=True,
-                        keep_inputs=False,
-                        slim=True,
-                    ),
+                    _go("✅ Approve", "review_approve", system_state, primary=True, slim=True),
                     {
                         "type": "Action.ToggleVisibility",
                         "title": "✏️ Request changes",
@@ -4731,11 +4770,16 @@ def _decide(tenant_id, state, status, service_url=""):
     workspace = TeamsWorkspace.objects.filter(tenant_id=tenant_id).first()
     if not workspace:
         return
-    systems = workspace.onboarding.get("systems", [])
+    systems = _saved({"tenant": tenant_id}).get("systems", [])
     system = next((x for x in systems if x.get("id") == state.get("sys_id")), None)
     if not system:
         return
-    note = (state.pop("review_note", "") or "").strip() if status == "changes" else ""
+    if status == "changes":
+        note = (state.pop("review_note", "") or "").strip()
+    elif status == "approved":
+        note = (state.pop("owner_message", "") or "").strip()
+    else:
+        note = ""
     entry = {"status": status or "pending", "note": note, "by": _person(state), "at": _now()}
     system["review"] = {**(system.get("review") or {}), **entry}
     system["review_history"] = [*(system.get("review_history") or []), entry]
@@ -4744,22 +4788,35 @@ def _decide(tenant_id, state, status, service_url=""):
         1 for x in systems for h in x.get("review_history") or [] if h["status"] != "pending"
     )
     _track(tenant_id, state, reviews_decided=decided, last_review_at=timezone.now())
-    if status and system.get("owner"):
-        name, by = system.get("name") or "Your AI system", entry["by"].get("name") or "Someone"
+    name, by = system.get("name") or "Your AI system", entry["by"].get("name") or "Someone"
+    text = ""
+    if status:
         text = (
-            f"✅ **{name}** was approved by {by}."
+            f"✅ **{name}** was approved by {by}." + (f" {note}" if note else "")
             if status == "approved"
             else f"✏️ {by} asked for changes to **{name}**: {note}"
         )
-        _in_background(_tell, service_url, tenant_id, system["owner"], text)
+    AIReview.objects.create(
+        tenant_id=tenant_id,
+        system_id=system["id"],
+        status=entry["status"],
+        note=note,
+        message=text,
+        by=entry["by"],
+    )
+    if text and system.get("owner"):
+        outcome = show(45, {**_portable(state), **_system_state(system)})
+        _in_background(
+            _tell, service_url, tenant_id, system["owner"], text, bot_api.card_activity(outcome)
+        )
 
 
-def _tell(service_url, tenant_id, aad_id, text):
-    """A 1:1 Teams message to one person; in ISO42001 Dashboard if that fails."""
+def _tell(service_url, tenant_id, aad_id, text, message=None):
+    """A 1:1 Teams message (text, or a card) to one person; in the channel if that fails."""
     workspace = TeamsWorkspace.objects.filter(tenant_id=tenant_id).first()
     if not (workspace and workspace.dashboard_channel_id and service_url):
         return
-    message = {"type": "message", "text": text}
+    message = message or {"type": "message", "text": text}
     try:
         bot_api.send_personal(
             service_url, tenant_id, workspace.dashboard_channel_id, aad_id, message
@@ -4955,19 +5012,21 @@ JOB = {"name": "iso42001ready", "aad": ""}
 
 def run_daily(today=None):
     """Post the reminders and digests due today. Returns how many were posted."""
+    _forget()
     today = today or timezone.localdate()
-    posted = {"reminders": 0, "digests": 0}
+    posted = {"reminders": 0, "digests": 0, "law_updates": 0}
+    changed = _law_changes()
     for workspace in TeamsWorkspace.objects.filter(status=TeamsWorkspace.Status.READY).exclude(
         dashboard_channel_id=""
     ):
         try:
-            _daily_for(workspace, today, posted)
+            _daily_for(workspace, today, posted, changed)
         except Exception:
             logger.exception("Daily job failed for %s", workspace.tenant_id)
     return posted
 
 
-def _daily_for(workspace, today, posted):
+def _daily_for(workspace, today, posted, changed=None):
     saved = workspace.onboarding
     service_url = saved.get("service_url")
     if not service_url:
@@ -4999,6 +5058,8 @@ def _daily_for(workspace, today, posted):
         posted["digests"] += 1
         _track(tenant, JOB, last_digest_at=timezone.now())
     _save(tenant, JOB, reminders_sent=sent[-200:], digests_sent=digests)
+    if changed:
+        posted["law_updates"] += _post_law_updates(workspace, state, changed, post)
 
 
 def _remember_service_url(tenant_id, service_url):
@@ -5008,6 +5069,1421 @@ def _remember_service_url(tenant_id, service_url):
     workspace = TeamsWorkspace.objects.filter(tenant_id=tenant_id).first()
     if workspace and workspace.onboarding.get("service_url") != service_url:
         _save(tenant_id, JOB, service_url=service_url)
+
+
+# --- roles and plans: who may do what ------------------------------------------------------
+# Viewers read; contributors (AI system owners) also register systems and record their
+# evidence; the compliance team also reviews and records organisation-wide evidence;
+# admins also change settings, people and plans. The Free plan has the AI policy only.
+
+RANK = {"viewers": 1, "owners": 2, "compliance": 3, "admins": 4}
+ROLE_NAME = {
+    "admins": "Admin",
+    "compliance": "Compliance",
+    "owners": "Contributor",
+    "viewers": "Viewer",
+}
+ROLE_DOES = {
+    "owners": "Registers AI systems and records their evidence",
+    "compliance": "Reviews high-risk systems, records organisation-wide evidence, sees everything",
+    "admins": "Also changes settings, people, regions and the plan",
+}
+# Things a lower role asks for (screen 50): what it is, the role it needs, where it opens.
+LOCKED = {
+    "register": ("Register an AI system", "owners", 19),
+    "evidence": ("Record evidence", "owners", 21),
+    "org-evidence": ("Record evidence for the whole organisation", "compliance", 21),
+    "review": ("Review high-risk AI systems", "compliance", 43),
+    "panel": ("Open the control panel", "compliance", 48),
+    "people": ("Change people and roles", "admins", 32),
+    "settings": ("Change the settings", "admins", 41),
+    "policy": ("Change the AI policy", "admins", 36),
+    "plan": ("Start the Pro trial", "admins", 10),
+}
+# What each screen (or button) needs, by role.
+NEEDS = {
+    19: "register",
+    21: "evidence",
+    22: "evidence",
+    "na": "evidence",
+    "undo": "evidence",
+    "reset": "evidence",
+    48: "panel",
+    46: "people",
+    32: "people",
+    39: "people",
+    40: "people",
+    41: "settings",
+    36: "policy",
+    37: "policy",
+    38: "policy",
+    "approve": "policy",
+    "policy_save": "policy",
+    "trial": "plan",
+    "review_approve": "review",
+    "review_changes": "review",
+    "review_reopen": "review",
+    "grant": "people",
+    "decline": "people",
+    "undo_access": "people",
+}
+# What the Pro plan adds (screens 51 and 52): name, what it does, more, where it opens.
+PRO = {
+    "register": (
+        "The AI system register",
+        "Every system mapped to the laws in your regions",
+        "Register a system with one short form. It is matched to every law and risk tier, and "
+        "the register stays live.",
+        44,
+    ),
+    "iso": (
+        "ISO 42001 readiness",
+        "A live score and your Statement of Applicability",
+        "See how close you are to certification, clause by clause, with a Statement of "
+        "Applicability to share.",
+        26,
+    ),
+    "report": (
+        "The compliance report",
+        "On demand, by law, region and system",
+        "A report for your board or auditor whenever you need one, by law, region and system.",
+        25,
+    ),
+    "team": (
+        "Reviews, tasks and reminders",
+        "Approvals, evidence and legal dates for your whole team",
+        "High-risk systems go to the right person to approve, owners get their tasks, and legal "
+        "dates are never missed.",
+        23,
+    ),
+}
+PRO_NEEDS = {
+    19: "register",
+    20: "register",
+    44: "register",
+    54: "register",
+    25: "report",
+    33: "report",
+    26: "iso",
+    21: "team",
+    22: "team",
+    23: "team",
+    24: "team",
+    30: "team",
+    31: "team",
+    42: "team",
+    43: "team",
+    45: "team",
+    53: "team",
+    "na": "team",
+    "undo": "team",
+    "reset": "team",
+}
+
+
+def _role_of(state, aad=None):
+    """The role (team setup list) of a person; whoever sets things up is an admin."""
+    aad = aad if aad is not None else state.get("aad")
+    team = _saved(state).get("team_setup") or {}
+    if not any(team.get(key) for key in RANK):
+        return "admins"
+    for key in ("admins", "compliance", "owners", "viewers"):
+        if aad and aad in {p.get("aad") for p in team.get(key) or []}:
+            return key
+    return {"viewer": "viewers"}.get(team.get("default_role"), "owners")
+
+
+def _setup_finished(state):
+    return bool((_saved(state).get("team_setup") or {}).get("finished_at"))
+
+
+def _is_free(state):
+    """On the Free plan: chose Free and has no Pro trial running."""
+    saved = _saved(state)
+    trial = saved.get("pro_trial")
+    if trial:
+        return (trial.get("ends_on") or "9999") < timezone.localdate().isoformat()
+    return (saved.get("signup") or {}).get("plan") == "free"
+
+
+def _needs(target, data, state):
+    """("role", key) or ("plan", key) when the presser may not do this; else None."""
+    key = NEEDS.get(target)
+    if key == "evidence" and (data.get("scope") or state.get("ev_scope")) == "organisation":
+        key = "org-evidence"
+    if key and _setup_finished(state):
+        need = LOCKED[key][1]
+        if RANK[_role_of(state)] < RANK[need]:
+            return "role", key
+    feature = PRO_NEEDS.get(target)
+    if feature and _is_free(state):
+        return "plan", feature
+    return None
+
+
+def _people_list(state):
+    """[(aad, name, role)] for everyone with a role."""
+    team = _saved(state).get("team_setup") or {}
+    return [
+        (p.get("aad"), p.get("name") or "Someone", key)
+        for key in ("admins", "compliance", "owners", "viewers")
+        for p in team.get(key) or []
+        if p.get("aad")
+    ]
+
+
+def _set_role(tenant_id, state, aad, name, role):
+    """Move one person to a role list of the saved team setup (None: off every list)."""
+    team = dict(_saved({"tenant": tenant_id}).get("team_setup") or {})
+    for key in ("admins", "compliance", "owners", "viewers"):
+        team[key] = [p for p in team.get(key) or [] if p.get("aad") != aad]
+    if role:
+        team[role] = [*team.get(role, []), {"aad": aad, "name": name}]
+    _save(tenant_id, state, team_setup=team)
+
+
+# --- screen 50: access needed -----------------------------------------------------------------
+
+
+def _pending_request(state, aad=None):
+    return (
+        AccessRequest.objects.filter(
+            tenant_id=state.get("tenant", ""),
+            aad=aad or state.get("aad", ""),
+            status=AccessRequest.Status.PENDING,
+        )
+        .order_by("-created_at")
+        .first()
+    )
+
+
+def access_needed_card(state, error=None):
+    """Screen 50 (design 37): that needs a higher role; ask an admin with one press."""
+    key = state.get("want") if state.get("want") in LOCKED else "register"
+    name, need, opens = LOCKED[key]
+    role = _role_of(state)
+    can = RANK[role] >= RANK[need]
+    sent = _pending_request(state)
+    last = (
+        AccessRequest.objects.filter(tenant_id=state.get("tenant", ""), aad=state.get("aad", ""))
+        .order_by("-created_at")
+        .first()
+    )
+    declined = not can and not sent and last and last.status == AccessRequest.Status.DECLINED
+    admins = [n for _, n, r in _people_list(state) if r == "admins"]
+    if can:
+        heading, about = "You have access", f"{name} is open to you."
+    elif sent:
+        heading, about = "Your request was sent", "You will get a message when it is granted."
+    else:
+        heading = f"That needs the {ROLE_NAME[need]} role"
+        about = "An admin can give it to you. Ask with one press."
+    step = 3 if can else 1 if sent else 0
+    body = [
+        _hero("access", heading, about),
+        _box(
+            _text(f"**{name}**"),
+            _hint(f"{state.get('name') or 'You'} · {ROLE_NAME[role]} today"),
+            spacing="Medium",
+        ),
+        {
+            "type": "FactSet",
+            "spacing": "Medium",
+            "facts": [
+                {"title": "Role needed", "value": ROLE_NAME[need]},
+                {"title": "What it adds", "value": ROLE_DOES.get(need, "")},
+                {"title": "Who decides", "value": ", ".join(admins) or "Your admins"},
+            ],
+        },
+        _text(
+            "  →  ".join(
+                f"{'●' if i < step else '○'} {s_}"
+                for i, s_ in enumerate(["Ask for access", "An admin decides", "You get a message"])
+            ),
+            size="Small",
+            spacing="Medium",
+        ),
+    ]
+    if declined:
+        body.append(
+            _box(
+                _text(
+                    "An admin declined this request on "
+                    f"{_long_date(last.decided_at.date().isoformat())}.",
+                    size="Small",
+                ),
+                style="warning",
+            )
+        )
+    if can:
+        actions = [_go(f"Open: {name}", opens, state, primary=True, keep_inputs=False)]
+    elif sent:
+        actions = [_go("🏠 Your home", 49, state, keep_inputs=False)]
+    else:
+        actions = [
+            _go(
+                "Ask again" if declined else "🙋 Request access",
+                "ask_access",
+                state,
+                primary=True,
+                keep_inputs=False,
+                slim=True,
+            ),
+            _go("🏠 Your home", 49, state, keep_inputs=False),
+        ]
+    body += [
+        {"type": "ActionSet", "spacing": "Medium", "actions": actions},
+        _notice(state),
+        _error(error),
+    ]
+    return _card(body, [])
+
+
+def _ask_access(tenant_id, state, service_url):
+    key = state.get("want") if state.get("want") in LOCKED else "register"
+    need = LOCKED[key][1]
+    if _pending_request(state) or RANK[_role_of(state)] >= RANK[need]:
+        return
+    AccessRequest.objects.create(
+        tenant_id=tenant_id,
+        aad=state.get("aad", ""),
+        name=state.get("name", ""),
+        need=need,
+        wanted=key,
+    )
+    text = (
+        f"🔑 {state.get('name') or 'Someone'} asked for {ROLE_NAME[need]} access "
+        f"({LOCKED[key][0].lower()}). Open Access requests in iso42001ready to answer."
+    )
+    for aad, _, role in _people_list(state):
+        if role == "admins" and aad != state.get("aad"):
+            _in_background(_tell, service_url, tenant_id, aad, text)
+    state["notice"] = "Your admins have been asked."
+
+
+# --- screen 46: access requests ----------------------------------------------------------------
+
+
+def access_requests_card(state, error=None):
+    """Screen 46 (design 33): requests for a higher role, for admins to answer."""
+    rows = list(
+        AccessRequest.objects.filter(tenant_id=state.get("tenant", "")).order_by("-created_at")
+    )
+    waiting = [r for r in rows if r.status == AccessRequest.Status.PENDING]
+    answered = [r for r in rows if r.status != AccessRequest.Status.PENDING][:10]
+    body = [
+        _hero(
+            "access",
+            "Access requests",
+            (
+                f"{'One person is' if len(waiting) == 1 else f'{len(waiting)} people are'} "
+                "waiting for your answer."
+            )
+            if waiting
+            else "Nobody is waiting for an answer.",
+        ),
+    ]
+    undo = state.pop("undo_access", None)
+    if undo:
+        body.append(
+            _box(
+                _columns(
+                    [
+                        ("stretch", [_text(undo["said"], size="Small")]),
+                        (
+                            "auto",
+                            [
+                                {
+                                    "type": "ActionSet",
+                                    "actions": [
+                                        _go(
+                                            "↩️ Undo",
+                                            "undo_access",
+                                            {**state, "undo_access": undo},
+                                            keep_inputs=False,
+                                        )
+                                    ],
+                                }
+                            ],
+                        ),
+                    ]
+                ),
+                style="accent",
+                spacing="Medium",
+            )
+        )
+    if not waiting:
+        body.append(
+            _box(
+                _text("**No requests waiting**"),
+                _hint(
+                    "When someone needs a higher role, they press Request access and it arrives "
+                    "here."
+                ),
+                spacing="Medium",
+            )
+        )
+    for req in waiting:
+        now = ROLE_NAME[_role_of(state, req.aad)]
+        body.append(
+            _box(
+                _text(f"**{req.name or 'Someone'} asked for {ROLE_NAME[req.need]} access**"),
+                _hint(f"{now} today · asked {_long_date(req.created_at.date().isoformat())}"),
+                {
+                    "type": "ActionSet",
+                    "actions": [
+                        _go(
+                            f"✅ Give {ROLE_NAME[req.need]}",
+                            "grant",
+                            state,
+                            primary=True,
+                            keep_inputs=False,
+                            slim=True,
+                            request=str(req.pk),
+                        ),
+                        _go(
+                            "Decline",
+                            "decline",
+                            state,
+                            keep_inputs=False,
+                            slim=True,
+                            request=str(req.pk),
+                        ),
+                    ],
+                },
+                spacing="Small",
+            )
+        )
+    if answered:
+        body += [
+            _toggle_row("Answered", _plural(len(answered), "request"), "answered"),
+            {
+                "type": "Container",
+                "id": "answered",
+                "isVisible": False,
+                "items": [
+                    _text(
+                        f"{'✅' if r.status == AccessRequest.Status.GRANTED else '➖'} "
+                        f"{r.name or 'Someone'} · {ROLE_NAME[r.need]} · {r.get_status_display()}",
+                        size="Small",
+                        spacing="Small",
+                    )
+                    for r in answered
+                ],
+            },
+        ]
+    body += [_notice(state), _error(error)]
+    return _card(body, [_go("👥 People and roles", 32, state, keep_inputs=False)])
+
+
+def _decide_request(tenant_id, state, request_id, grant, service_url):
+    """Grant or decline an access request; the person is told."""
+    req = next(
+        (
+            r
+            for r in AccessRequest.objects.filter(
+                tenant_id=tenant_id, status=AccessRequest.Status.PENDING
+            )
+            if str(r.pk) == str(request_id)
+        ),
+        None,
+    )
+    if not req:
+        return
+    before = _role_of({"tenant": tenant_id}, req.aad)
+    listed = any(a == req.aad for a, _, _ in _people_list({"tenant": tenant_id}))
+    req.status = AccessRequest.Status.GRANTED if grant else AccessRequest.Status.DECLINED
+    req.decided_by = _person(state)
+    req.decided_at = timezone.now()
+    req.save()
+    if grant:
+        _set_role(tenant_id, state, req.aad, req.name, req.need)
+        text = f"✅ You now have the {ROLE_NAME[req.need]} role in iso42001ready."
+        said = f"{req.name} now has the {ROLE_NAME[req.need]} role and has been told."
+    else:
+        text = f"Your request for the {ROLE_NAME[req.need]} role was declined."
+        said = f"Declined. {req.name} stays a {ROLE_NAME[before]}."
+    _in_background(_tell, service_url, tenant_id, req.aad, text)
+    # Undo puts back the role they had: a list, or none (the role for everyone else).
+    state["undo_access"] = {"id": str(req.pk), "role": before if listed else None, "said": said}
+
+
+def _undo_request(tenant_id, state):
+    undo = state.pop("undo_access", None)
+    req = next(
+        (
+            r
+            for r in AccessRequest.objects.filter(tenant_id=tenant_id)
+            if undo and str(r.pk) == undo["id"]
+        ),
+        None,
+    )
+    if not req:
+        return
+    if req.status == AccessRequest.Status.GRANTED:
+        _set_role(tenant_id, state, req.aad, req.name, undo["role"])
+    req.status = AccessRequest.Status.PENDING
+    req.decided_by, req.decided_at = {}, None
+    req.save()
+
+
+# --- screen 47: the welcome message --------------------------------------------------------
+
+CAN_DO = [
+    ("Open the compliance report", "viewers"),
+    ("Browse the regulation library", "viewers"),
+    ("Register AI systems and record evidence", "owners"),
+    ("Review high-risk AI systems", "compliance"),
+    ("Record evidence for the whole organisation", "compliance"),
+    ("Change settings, people and regions", "admins"),
+]
+ROLE_INTRO = {
+    "admins": "You can change settings, people and regions, and approve high-risk AI systems.",
+    "compliance": "You review high-risk AI systems, record organisation-wide evidence and share "
+    "reports.",
+    "owners": "Register each AI system you own. You will see which laws apply and exactly what "
+    "to do next.",
+    "viewers": "You can see the compliance level and open the full report at any time.",
+}
+ROLE_PHRASE = {
+    "admins": "an Admin",
+    "compliance": "on the Compliance team",
+    "owners": "a Contributor",
+    "viewers": "a Viewer",
+}
+
+
+def _role_buttons(role, state):
+    if role in ("admins", "compliance"):
+        first = [_go("🧭 Open control panel", 48, state, primary=True, keep_inputs=False)]
+        second = (
+            _go("🗺️ Region briefing", 18, state, keep_inputs=False)
+            if role == "admins"
+            else _go("📊 Compliance report", 25, state, keep_inputs=False)
+        )
+        return [*first, second]
+    if role == "owners":
+        return [
+            _go("➕ Register AI system", 19, state, primary=True, keep_inputs=False),
+            _go("🏠 Your home", 49, state, keep_inputs=False),
+        ]
+    return [
+        _go("📊 Compliance report", 25, state, primary=True, keep_inputs=False),
+        _go("🏠 Your home", 49, state, keep_inputs=False),
+    ]
+
+
+def welcome_card(state, error=None):
+    """Screen 47 (design 34): the welcome message, for one person's role."""
+    people = _people_list(state)
+    person = next((p for p in people if p[0] == state.get("person")), None)
+    if not person:
+        person = (state.get("aad"), state.get("name") or "there", _role_of(state))
+    aad, name, role = person
+    org = state.get("org") or "your organisation"
+    laws = len(_tracked_laws(state))
+    body = [
+        _hero(
+            "welcome",
+            f"Welcome to {org}'s AI compliance hub",
+            "Nothing to install or learn: press a button, fill in a short form.",
+        ),
+        _box(
+            _text(f"**Hi {name}, you are {ROLE_PHRASE[role]}**"),
+            _text(ROLE_INTRO[role], size="Small", spacing="Small"),
+            _hint(
+                f"{', '.join(_region_label(r)[1] for r in _org_regions(state)) or 'Your regions'} "
+                f"· {_plural(laws, 'law')} tracked"
+            ),
+            spacing="Medium",
+        ),
+        _lead("What you can do"),
+        *(
+            _text(
+                f"{'✅' if RANK[role] >= RANK[need] else '🔒'} {text_}"
+                + ("" if RANK[role] >= RANK[need] else " · needs a higher role"),
+                size="Small",
+                spacing="Small",
+            )
+            for text_, need in CAN_DO
+        ),
+    ]
+    if _pending_request(state, aad):
+        body.append(
+            _hint("Your admins have been asked. You will get a message when it is granted.")
+        )
+    body.append({"type": "ActionSet", "spacing": "Medium", "actions": _role_buttons(role, state)})
+    if _role_of(state) == "admins" and len(people) > 1:
+        body += [
+            _form_label("Preview another person"),
+            _hint("Everyone gets the message for their own role"),
+            _columns(
+                [
+                    (
+                        "stretch",
+                        [
+                            _choice(
+                                "person",
+                                [(a, f"{n} · {ROLE_NAME[r]}") for a, n, r in people],
+                                aad,
+                            )
+                        ],
+                    ),
+                    (
+                        "auto",
+                        [
+                            {
+                                "type": "ActionSet",
+                                "actions": [
+                                    _go("👀 Preview", 47, state, slim=True, form="preview")
+                                ],
+                            }
+                        ],
+                    ),
+                ]
+            ),
+        ]
+    body += [_notice(state), _error(error)]
+    return _card(body, [_go("👥 People and roles", 32, state, keep_inputs=False)])
+
+
+# --- screen 48: the control panel ------------------------------------------------------------
+
+
+def control_card(state, error=None):
+    """Screen 48 (design 35): the control panel for admins and the compliance team."""
+    saved = _saved(state)
+    role = _role_of(state)
+    systems = saved.get("systems", [])
+    waiting = len(_pending_reviews(state))
+    if role == "admins":
+        waiting += AccessRequest.objects.filter(
+            tenant_id=state.get("tenant", ""), status=AccessRequest.Status.PENDING
+        ).count()
+    ahead = _dates_ahead(state, 730)
+    next_date = f"{date.fromisoformat(ahead[0][0]):%d %b}" if ahead else "None"
+    body = [
+        _hero(
+            "admin",
+            "Control panel",
+            f"{state.get('org') or 'Your organisation'} · {ROLE_NAME[role]}",
+        )
+    ]
+    if not _setup_finished(state):
+        body.append(
+            _box(
+                _columns(
+                    [
+                        (
+                            "stretch",
+                            [
+                                _text(
+                                    "Team setup is not finished. It takes about two minutes.",
+                                    size="Small",
+                                )
+                            ],
+                        ),
+                        (
+                            "auto",
+                            [
+                                {
+                                    "type": "ActionSet",
+                                    "actions": [
+                                        _go(
+                                            "Finish setup",
+                                            11,
+                                            state,
+                                            primary=True,
+                                            keep_inputs=False,
+                                        )
+                                    ],
+                                }
+                            ],
+                        ),
+                    ]
+                ),
+                style="warning",
+                spacing="Medium",
+            )
+        )
+    body += [
+        _columns(
+            [
+                ("stretch", [_stat(len(systems), "AI systems")]),
+                ("stretch", [_stat(waiting, "Waiting for you")]),
+                ("stretch", [_stat(len(_people_list(state)), "People")]),
+                ("stretch", [_stat(next_date, "Next key date")]),
+            ],
+            spacing="Medium",
+        ),
+        _lead("Manage"),
+    ]
+    for label, detail, target in (
+        ("People and roles", "Who can do what", 32),
+        ("AI systems", "The register, reviews and downloads", 44),
+        ("Compliance report", "By law, region and system", 25),
+        ("ISO 42001 readiness", "Your score and Statement of Applicability", 26),
+        ("My tasks", "What to do next", 23),
+        ("Deadlines", "Key legal dates", 30),
+        ("AI policy", "Open, download or edit", 8),
+        ("Region briefing", "What applies where you operate", 18),
+    ):
+        body.append(_link_row(label, detail, _go(f"🧭 {label}", target, state, keep_inputs=False)))
+    body += [
+        {
+            "type": "ActionSet",
+            "spacing": "Medium",
+            "actions": [
+                _go("➕ Register AI system", 19, state, primary=True, keep_inputs=False),
+                _go("🗞️ Weekly digest", 31, state, keep_inputs=False),
+            ],
+        },
+        _notice(state),
+        _error(error),
+        _text(
+            f"You are {ROLE_PHRASE[role]} · ⓘ Not legal advice",
+            size="Small",
+            isSubtle=True,
+            separator=True,
+            spacing="Large",
+        ),
+    ]
+    return _card(body, [])
+
+
+# --- screen 49: your home, for contributors and viewers --------------------------------------
+
+
+def home_card(state, error=None):
+    """Screen 49 (design 36): a contributor's or viewer's own home."""
+    people = _people_list(state)
+    asked = next((p for p in people if p[0] == state.get("person")), None)
+    aad, name, role = asked or (state.get("aad"), state.get("name") or "there", _role_of(state))
+    report = _compliance(state)
+    evidence = _evidence(state)
+    mine = [x for x in _saved(state).get("systems", []) if x.get("owner") == aad]
+    tasks = []
+    for system in mine:
+        tasks += [
+            a for a in _next_actions({**state, **_system_state(system)}) if a["scope"] == "system"
+        ]
+    ahead = _dates_ahead(state, 730)
+    body = [
+        _hero(
+            "home",
+            f"Hi {name}",
+            f"{state.get('org') or 'Your organisation'} · You are a {ROLE_NAME[role]}",
+        ),
+    ]
+    if role in ("admins", "compliance") and not asked:
+        body.append(
+            _box(
+                _text("**This home is for Contributors and Viewers**", size="Small"),
+                _hint("You are on the Compliance team or an Admin: you get the control panel."),
+                {
+                    "type": "ActionSet",
+                    "actions": [
+                        _go("🧭 Open control panel", 48, state, primary=True, keep_inputs=False)
+                    ],
+                },
+                spacing="Medium",
+            )
+        )
+    body.append(
+        _score_box(
+            report["percent"],
+            "compliant",
+            _level(report["percent"]),
+            f"{state.get('org') or 'Your organisation'} as a whole.",
+        )
+    )
+    if _pending_request(state, aad):
+        body.append(_hint("Your admins have been asked for more access."))
+    stats = (
+        [(report["systems"], "In the register"), (len(_tracked_laws(state)), "Laws tracked")]
+        if role == "viewers"
+        else [(len(mine), "Your AI systems"), (len(tasks), "Your tasks")]
+    )
+    stats.append((f"{date.fromisoformat(ahead[0][0]):%d %b}" if ahead else "None", "Next key date"))
+    body.append(_columns([("stretch", [_stat(n, w)]) for n, w in stats], spacing="Medium"))
+    if role != "viewers":
+        body.append(_lead("Your AI systems"))
+        if not mine:
+            body.append(
+                _hint("You have no AI systems yet. Register the first one in about two minutes.")
+            )
+        for system in mine:
+            percent, tier, system_state = _system_score(state, system, evidence)
+            review = (system.get("review") or {}).get("status")
+            body.append(
+                _score_row(
+                    system.get("name") or "AI system",
+                    " · ".join([tier] + ([REVIEW_WORDS[review]] if review in REVIEW_WORDS else [])),
+                    percent,
+                    _go(
+                        f"🔎 {system.get('name')}",
+                        45 if review in ("approved", "changes") else 20,
+                        system_state,
+                        keep_inputs=False,
+                        slim=True,
+                    ),
+                )
+            )
+        if tasks:
+            body.append(_lead("Do this next"))
+            body += [
+                _text(
+                    f"**{n}** {a['icon']} {a['name']} · {a['applies']}",
+                    size="Small",
+                    spacing="Small",
+                )
+                for n, a in enumerate(tasks[:3], start=1)
+            ]
+    locked = [
+        (k, v)
+        for k, v in LOCKED.items()
+        if RANK[role] < RANK[v[1]] and k in ("register", "review", "panel", "people")
+    ]
+    if locked:
+        body.append(_lead("Needs a higher role"))
+        body += [
+            _link_row(
+                v[0],
+                f"Needs the {ROLE_NAME[v[1]]} role",
+                _go(f"🔒 {v[0]}", 50, state, keep_inputs=False, slim=True, want=k),
+            )
+            for k, v in locked
+        ]
+    actions = [_go("⏰ Deadlines", 30, state, keep_inputs=False)]
+    if role != "viewers":
+        actions.insert(0, _go("➕ Register AI system", 19, state, primary=True, keep_inputs=False))
+    body += [{"type": "ActionSet", "spacing": "Medium", "actions": actions}]
+    members = [(a, n, r) for a, n, r in people if r in ("owners", "viewers")]
+    if _role_of(state) == "admins" and members:
+        body += [
+            _form_label("Preview another person"),
+            _hint("Contributors and Viewers each see their own home"),
+            _columns(
+                [
+                    (
+                        "stretch",
+                        [
+                            _choice(
+                                "person", [(a, f"{n} · {ROLE_NAME[r]}") for a, n, r in members], aad
+                            )
+                        ],
+                    ),
+                    (
+                        "auto",
+                        [
+                            {
+                                "type": "ActionSet",
+                                "actions": [
+                                    _go("👀 Preview", 49, state, slim=True, form="preview")
+                                ],
+                            }
+                        ],
+                    ),
+                ]
+            ),
+        ]
+    body += [_notice(state), _error(error)]
+    return _card(body, [])
+
+
+# --- screen 45: the review outcome ----------------------------------------------------------
+
+
+def outcome_card(state, error=None):
+    """Screen 45 (design 31): what was decided about a system, and what to do next."""
+    system = _saved_system(state)
+    if not system:
+        decided = [
+            x
+            for x in _saved(state).get("systems", [])
+            if (x.get("review") or {}).get("status") in ("approved", "changes")
+        ]
+        system = max(decided, key=lambda x: x["review"].get("at", ""), default=None)
+    if not system:
+        return _card(
+            [_hero("outcome", "Review outcome", "Nothing has been decided yet."), _error(error)],
+            [_go("🗂️ See all AI systems", 44, state, keep_inputs=False)],
+        )
+    evidence = _evidence(state)
+    name = system.get("name") or "AI system"
+    review = system.get("review") or {}
+    status = review.get("status") or "none"
+    owner = system.get("owner_name") or "the business owner"
+    percent, highest, system_state = _system_score(state, system, evidence)
+    heading = {
+        "approved": f"{name} was approved",
+        "changes": f"{name} needs changes",
+        "pending": f"{name} is in review",
+    }.get(status, name)
+    about = {
+        "approved": f"Sent to {owner}, the business owner.",
+        "changes": f"Returned to {owner}, the business owner.",
+        "pending": "The owner gets this message when a decision is made.",
+    }.get(status, "This system does not need a review.")
+    gaps = [a for a in _next_actions(system_state) if a["scope"] == "system"][:3]
+    body = [
+        _hero("outcome", heading, about),
+        _score_box(
+            percent,
+            "compliant",
+            {
+                "approved": "Approved",
+                "changes": "Changes requested",
+                "pending": "Waiting for a decision",
+            }.get(status, "No review needed"),
+            f"{_level(percent)}. "
+            + (
+                "Evidence is still needed."
+                if gaps
+                else "Every control for this system has evidence."
+            ),
+            [highest],
+        ),
+    ]
+    facts = [("Business owner", owner)]
+    if review.get("at") and status != "pending":
+        facts += [
+            ("Reviewed by", (review.get("by") or {}).get("name") or "The compliance team"),
+            ("Decided on", _long_date(review["at"][:10])),
+        ]
+    body.append(
+        {
+            "type": "FactSet",
+            "spacing": "Medium",
+            "facts": [{"title": k, "value": v} for k, v in facts],
+        }
+    )
+    if review.get("note") and status != "pending":
+        body += [
+            _lead("What needs to change" if status == "changes" else "Message from the reviewer"),
+            _text(f"“{review['note']}”", size="Small", isSubtle=True),
+        ]
+    if gaps:
+        body.append(_lead("What to do next"))
+        body += [
+            _box(
+                _columns(
+                    [
+                        ("auto", [_text(f"**{n}**", size="Small")]),
+                        (
+                            "stretch",
+                            [
+                                _text(f"{a['icon']} **{a['name']}**", size="Small"),
+                                _hint(
+                                    f"Counts towards {_plural(a['closes'], 'requirement')} in "
+                                    f"{', '.join(a['laws'])}"
+                                ),
+                            ],
+                        ),
+                    ]
+                ),
+                selectAction=_go(
+                    f"🧾 {a['name']}",
+                    21,
+                    system_state,
+                    keep_inputs=False,
+                    slim=True,
+                    control=a["code"],
+                    scope="system",
+                ),
+                spacing="Small",
+            )
+            for n, a in enumerate(gaps, start=1)
+        ]
+    actions = [_go("🔎 Open assessment", 20, system_state, keep_inputs=False, slim=True)]
+    if status == "changes":
+        actions.insert(
+            0,
+            _go(
+                "📨 Send for review again",
+                "review_resubmit",
+                system_state,
+                primary=True,
+                keep_inputs=False,
+                slim=True,
+            ),
+        )
+    body += [
+        {"type": "ActionSet", "spacing": "Medium", "actions": actions},
+        _notice(state),
+        _error(error),
+    ]
+    return _card(body, [_go("📋 My tasks", 23, state, keep_inputs=False)])
+
+
+# --- screens 51 and 52: the Free plan ----------------------------------------------------------
+
+
+def free_plan_card(state, error=None):
+    """Screen 51 (design 38): the home of an organisation on the Free plan."""
+    saved = _saved(state)
+    ready = bool(saved.get("policy_created"))
+    tenant = state.get("tenant", "")
+    body = [
+        _hero(
+            "free",
+            "Your Free plan",
+            f"{state.get('org') or 'Your organisation'} · "
+            f"{', '.join(_region_label(r)[1] for r in _org_regions(state)) or 'your regions'}",
+        ),
+    ]
+    if not _is_free(state):
+        body.append(
+            _box(
+                _text(
+                    "You are on Pro now. This is the home people on the Free plan see.",
+                    size="Small",
+                ),
+                {
+                    "type": "ActionSet",
+                    "actions": [_go("🧭 Open control panel", 48, state, keep_inputs=False)],
+                },
+                style="accent",
+                spacing="Medium",
+            )
+        )
+    body.append(
+        _box(
+            _text(f"**{'Your AI policy is ready' if ready else 'Create your AI policy'}**"),
+            _hint(
+                "13 sections and 3 annexes, aligned to ISO/IEC 42001."
+                if ready
+                else "Answer two short forms and we write it for you."
+            ),
+            {
+                "type": "ActionSet",
+                "actions": [
+                    _go("📜 Open my AI policy", 8, state, primary=True, keep_inputs=False)
+                    if ready
+                    else _go("📜 Create my AI policy", 6, state, primary=True, keep_inputs=False),
+                    *(
+                        [documents.open_action("📝 Download Word", tenant, "policy-docx")]
+                        if ready
+                        else []
+                    ),
+                ],
+            },
+            spacing="Medium",
+        )
+    )
+    if ready:
+        body.append(
+            _link_row(
+                "Change policy details",
+                "Owner, approver, laws and approved AI tools",
+                _go("⚙️ Change policy details", 7, state, keep_inputs=False),
+            )
+        )
+    body.append(_lead("Put your policy to work"))
+    body += [
+        _link_row(
+            name, does, _go(f"🔒 {name}", 52, state, keep_inputs=False, slim=True, feature=key)
+        )
+        for key, (name, does, _, _) in PRO.items()
+    ]
+    body += [_notice(state), _error(error)]
+    return _card(body, [_go("⭐ Compare plans", 9, state, keep_inputs=False)])
+
+
+def part_of_pro_card(state, error=None):
+    """Screen 52 (design 39): a Pro feature, from the Free plan."""
+    key = state.get("feature") if state.get("feature") in PRO else "register"
+    name, does, more, opens = PRO[key]
+    free = _is_free(state)
+    trial = _saved(state).get("pro_trial") or {}
+    plural = key == "team"
+    if free:
+        heading = f"{name} {'are' if plural else 'is'} part of Pro"
+        about = "Your Free plan includes your tailored AI policy."
+    else:
+        heading = f"{name} {'are' if plural else 'is'} unlocked"
+        about = (
+            f"Your Pro trial runs until {_long_date(trial['ends_on'])}."
+            if trial.get("ends_on")
+            else "It is part of your plan."
+        )
+    body = [
+        _hero("free", heading, about),
+        _box(_text(f"**{name}**"), _text(more, size="Small", spacing="Small"), spacing="Medium"),
+        _lead("Pro also gives you" if free else "Also in your plan"),
+        *(
+            _text(f"⭐ **{n}** · {d}", size="Small", spacing="Small")
+            for k, (n, d, _, _) in PRO.items()
+            if k != key
+        ),
+    ]
+    if free:
+        body.append(_hint("Only an admin can start the trial. No card details needed."))
+        actions = [
+            _go("🚀 Start 14-day Pro trial", "trial", state, primary=True, keep_inputs=False),
+            _go("⭐ Compare plans", 9, state, keep_inputs=False),
+        ]
+    else:
+        actions = [
+            _go("Open it", opens, state, primary=True, keep_inputs=False),
+            _go("📜 My AI policy", 8, state, keep_inputs=False),
+        ]
+    body += [
+        {"type": "ActionSet", "spacing": "Medium", "actions": actions},
+        _notice(state),
+        _error(error),
+    ]
+    return _card(body, [])
+
+
+# --- screen 53: a law was updated -------------------------------------------------------------
+
+
+def _fingerprint(law):
+    import hashlib
+
+    return hashlib.sha256(json.dumps(law, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def law_update_card(state, error=None):
+    """Screen 53 (design 40): one of the laws you track was updated in the library."""
+    laws = _tracked_laws(state)
+    law = regulations.BY_CODE.get(state.get("law"))
+    law = law if law in laws else (laws[0] if laws else None)
+    if not law:
+        return _card(
+            [
+                _hero("law", "Law update", "You are not tracking any law yet."),
+                _box(
+                    _text("**No update to show**"),
+                    _hint("Choose the laws you want to follow and updates are posted here."),
+                    {
+                        "type": "ActionSet",
+                        "actions": [_go("⚖️ Choose laws", 7, state, keep_inputs=False)],
+                    },
+                    spacing="Medium",
+                ),
+                _error(error),
+            ],
+            [_go("⏰ All deadlines", 30, state, keep_inputs=False)],
+        )
+    evidence = _evidence(state)
+    icon, word = regulations.STATUS[law["status"]]
+    seen = (
+        LawUpdate.objects.filter(law_code=law["code"], tenant_id=state.get("tenant", ""))
+        .order_by("-created_at")
+        .first()
+    )
+    changes = state.get("changes") or (seen.changes if seen else [])
+    ahead = [x for x in _dates_ahead(state, 3650) if x[1] is law]
+    reviewed = (seen.created_at.date() if seen else timezone.localdate()).isoformat()
+    body = [
+        _hero(
+            "law",
+            f"{law['name']} was updated",
+            f"Reviewed in the library on {_long_date(reviewed)}.",
+        ),
+        _box(
+            _text(law["summary"], size="Small"),
+            _text(f"{icon} {word}", size="Small", weight="Bolder", spacing="Small"),
+            spacing="Medium",
+        ),
+        {
+            "type": "FactSet",
+            "spacing": "Medium",
+            "facts": [
+                {"title": "Regulator", "value": law["regulator"]},
+                {
+                    "title": "Next date",
+                    "value": f"{_long_date(ahead[0][0])}: {ahead[0][2]}"
+                    if ahead
+                    else "None scheduled",
+                },
+                {"title": "Asks for", "value": _plural(law["obligation_count"], "requirement")},
+                *([{"title": "What changed", "value": ", ".join(changes)}] if changes else []),
+            ],
+        },
+    ]
+    hit = _affected(state, law["code"])
+    body.append(
+        _lead(
+            f"Affects {_plural(len(hit), 'AI system')}"
+            if hit
+            else "No AI system registered under this law yet"
+        )
+    )
+    for system in hit:
+        percent, tier = _law_score(state, system, law["code"], evidence)
+        body.append(
+            _score_row(
+                system.get("name") or "AI system",
+                "This use is banned"
+                if tier == regulations.TIERS[0]
+                else f"{tier} · {percent}% compliant",
+                percent,
+                _go(
+                    f"🔎 {system.get('name')}",
+                    20,
+                    {**state, **_system_state(system)},
+                    keep_inputs=False,
+                    slim=True,
+                ),
+            )
+        )
+    body.append(_hint("Updates are posted when the library entry of a law you track changes."))
+    others = [x for x in laws if x is not law][:4]
+    if others:
+        body += [
+            _toggle_row("Other laws you track", _plural(len(others), "law"), "other-laws"),
+            {
+                "type": "Container",
+                "id": "other-laws",
+                "isVisible": False,
+                "items": [
+                    _link_row(
+                        x["name"],
+                        " ".join(regulations.STATUS[x["status"]]),
+                        _go(
+                            f"⚖️ {x['name']}", 53, state, keep_inputs=False, slim=True, law=x["code"]
+                        ),
+                    )
+                    for x in others
+                ],
+            },
+        ]
+    body += [
+        {
+            "type": "ActionSet",
+            "spacing": "Medium",
+            "actions": [_go("⏰ All deadlines", 30, state, keep_inputs=False)],
+        },
+        _notice(state),
+        _error(error),
+    ]
+    return _card(
+        body, [_go("📚 About this law", 28, state, keep_inputs=False, slim=True, law=law["code"])]
+    )
+
+
+LAW_FIELDS = {
+    "status": "status",
+    "key_dates": "key dates",
+    "obligations": "requirements",
+    "penalties": "penalties",
+    "summary": "summary",
+    "regulator": "regulator",
+}
+
+
+def _law_changes():
+    """
+    {law code: what changed} for library entries changed since they were last seen. The
+    library's own rows (tenant "") keep a copy of the entry to compare with.
+    """
+    changed = {}
+    for law in regulations.REGULATIONS:
+        mark = _fingerprint(law)
+        last = (
+            LawUpdate.objects.filter(tenant_id="", law_code=law["code"])
+            .order_by("-created_at")
+            .first()
+        )
+        if last and last.fingerprint == mark:
+            continue
+        before = last.changes[0] if last and last.changes else {}
+        copy = json.loads(json.dumps(law, default=str))  # as stored: tuples become lists
+        words = [w for key, w in LAW_FIELDS.items() if before and before.get(key) != copy.get(key)]
+        LawUpdate.objects.create(
+            tenant_id="", law_code=law["code"], fingerprint=mark, changes=[copy]
+        )
+        if last:  # the first time a law is seen is not an update
+            changed[law["code"]] = words or ["library entry"]
+    return changed
+
+
+def _post_law_updates(workspace, state, changed, post):
+    posted = 0
+    for law in _tracked_laws(state):
+        if law["code"] not in changed:
+            continue
+        mark = _fingerprint(law)
+        if LawUpdate.objects.filter(
+            tenant_id=workspace.tenant_id, law_code=law["code"], fingerprint=mark
+        ).exists():
+            continue
+        post(show(53, {**state, "law": law["code"], "changes": changed[law["code"]]}))
+        LawUpdate.objects.create(
+            tenant_id=workspace.tenant_id,
+            law_code=law["code"],
+            fingerprint=mark,
+            changes=changed[law["code"]],
+        )
+        posted += 1
+    return posted
+
+
+# --- screen 54: the control catalogue ---------------------------------------------------------
+
+CONTROL_FILTERS = [
+    ("all", "All"),
+    ("need", "Needs evidence"),
+    ("done", "In place"),
+    ("later", "Not needed now"),
+]
+
+
+def controls_card(state, error=None):
+    """Screen 54 (design 41): every control, what it closes and whether it is in place."""
+    _with_latest_system(state)
+    report = _compliance(state)
+    open_codes = {a["code"] for a in report["open"]}
+    evidence = _evidence(state)
+    done_codes = {code for (code, _), r in evidence.items() if r.get("status") in DONE_STATUS}
+    pick = state.get("ctl_filter") if state.get("ctl_filter") in dict(CONTROL_FILTERS) else "all"
+    words = (state.get("ctl_find") or "").lower().split()
+
+    def status_of(code):
+        if code in open_codes:
+            return "need"
+        return "done" if code in done_codes else "later"
+
+    asked_by = {
+        code: [
+            law
+            for law in regulations.REGULATIONS
+            if any(regulations.ISO_TO_CONTROL.get(o[2]) == code for o in law["obligations"])
+        ]
+        for code, *_ in regulations.CONTROLS
+    }
+    counts = {
+        key: sum(status_of(c) == key for c, *_ in regulations.CONTROLS)
+        for key in ("need", "done", "later")
+    }
+    body = [
+        _hero(
+            "controls",
+            "Control catalogue",
+            f"{len(regulations.CONTROLS)} controls that cover every law at once.",
+        ),
+        _columns(
+            [
+                ("stretch", [_stat(counts["need"], "Need evidence")]),
+                ("stretch", [_stat(counts["done"], "In place")]),
+                ("stretch", [_stat(len(regulations.CONTROLS), "In the catalogue")]),
+            ],
+            spacing="Medium",
+        ),
+        {
+            "type": "ActionSet",
+            "spacing": "Medium",
+            "actions": [
+                _go(
+                    f"{'● ' if key == pick else ''}{label}",
+                    54,
+                    state,
+                    keep_inputs=False,
+                    slim=True,
+                    ctl_filter=key,
+                )
+                for key, label in CONTROL_FILTERS
+            ],
+        },
+        _columns(
+            [
+                (
+                    "stretch",
+                    [
+                        _field(
+                            "ctl_find",
+                            state.get("ctl_find", ""),
+                            placeholder="Search controls",
+                            max_length=100,
+                        )
+                    ],
+                ),
+                (
+                    "auto",
+                    [
+                        {
+                            "type": "ActionSet",
+                            "actions": [_go("🔎 Search", 54, state, slim=True, form="controls")],
+                        }
+                    ],
+                ),
+            ],
+            spacing="Small",
+        ),
+    ]
+    shown = 0
+    words_of = {"need": "Needs evidence", "done": "In place", "later": "Not needed now"}
+    for area, prefixes in regulations.AREAS:
+        group = []
+        for code, icon, name in regulations.CONTROLS:
+            if not code.startswith(prefixes):
+                continue
+            state_ = status_of(code)
+            text = " ".join([code, name, area, *(law["name"] for law in asked_by[code])]).lower()
+            if (pick != "all" and state_ != pick) or not all(w in text for w in words):
+                continue
+            group.append(
+                _link_row(
+                    f"{icon} {name}",
+                    f"{code} · {words_of[state_]}",
+                    _go(f"🧩 {name}", 54, state, keep_inputs=False, slim=True, control_open=code),
+                )
+            )
+            if state.get("control_open") == code:
+                refs = regulations.ISO_REFS.get(code, [])
+                scope = "organisation" if code in regulations.ORGANISATION_CONTROLS else "system"
+                group.append(
+                    {
+                        "type": "Container",
+                        "items": [
+                            {
+                                "type": "FactSet",
+                                "facts": [
+                                    {"title": "ISO 42001", "value": ", ".join(refs) or "–"},
+                                    {
+                                        "title": "Asked by",
+                                        "value": ", ".join(law["name"] for law in asked_by[code])
+                                        or "ISO/IEC 42001 only",
+                                    },
+                                    {
+                                        "title": "Done once for",
+                                        "value": "the whole organisation"
+                                        if scope == "organisation"
+                                        else "each AI system",
+                                    },
+                                ],
+                            },
+                            {
+                                "type": "ActionSet",
+                                "actions": [
+                                    _go(
+                                        "Update evidence"
+                                        if state_ == "done"
+                                        else "Record evidence",
+                                        21,
+                                        state,
+                                        keep_inputs=False,
+                                        slim=True,
+                                        control=code,
+                                        scope=scope
+                                        if (scope == "organisation" or state.get("sys_id"))
+                                        else "organisation",
+                                    )
+                                ],
+                            },
+                        ],
+                    }
+                )
+        if group:
+            shown += 1
+            body += [_lead(area), *group]
+    if not shown:
+        body.append(_text("No control matches.", spacing="Medium"))
+    body += [_notice(state), _error(error)]
+    return _card(body, [_go("🎯 Open gaps", 24, state, keep_inputs=False)])
 
 
 def region_reports_card(state, error=None):
@@ -5373,6 +6849,16 @@ SCREENS = {
     42: deadline_reminder_card,
     43: review_card,
     44: systems_register_card,
+    45: outcome_card,
+    46: access_requests_card,
+    47: welcome_card,
+    48: control_card,
+    49: home_card,
+    50: access_needed_card,
+    51: free_plan_card,
+    52: part_of_pro_card,
+    53: law_update_card,
+    54: controls_card,
 }
 # Screens whose "coming soon" buttons re-show the same card with a note.
 SOON_SCREENS = {10, 14, 15, 16, 17, 18, 20, 24}
@@ -5420,6 +6906,8 @@ CHOICE_INPUTS = {
 }
 TEXT_INPUTS = {
     "find": 100,
+    "ctl_find": 100,
+    "owner_message": 1000,
     "sys_find": 100,
     "review_note": 1000,
     "email": 200,
@@ -5490,6 +6978,8 @@ FORMS = {
     "library": 28,
     "systems": 44,
     "review": 43,
+    "controls": 54,
+    "preview": 47,
     "finish": 13,
     "checklist": 14,
     "section": 36,
@@ -5517,6 +7007,7 @@ FORM_INPUTS = {
     "library": ("find",),
     "systems": ("sys_find",),
     "review": ("review_note",),
+    "controls": ("ctl_find",),
     "evidence": ("ev_link", "ev_note"),
 }
 
@@ -5631,8 +7122,9 @@ def _save(tenant_id, state, **extra):
     if not workspace:
         logger.warning("Onboarding answers for unknown tenant %s", tenant_id)
         return
-    workspace.onboarding = {**workspace.onboarding, **extra}
+    workspace.onboarding = store.save(tenant_id, workspace.onboarding, extra, _person(state))
     workspace.save(update_fields=["onboarding", "updated_at"])
+    _forget()
 
 
 def _now():
@@ -5751,6 +7243,7 @@ def handle_submit(activity):
 
 def handle_action(activity):
     """Answer an adaptiveCard/action invoke with the next screen (invoke response body)."""
+    _forget()
     action = (activity.get("value") or {}).get("action") or {}
     data = action.get("data") or {}
     try:
@@ -5758,6 +7251,11 @@ def handle_action(activity):
     except ValueError:
         state = {}
     sender = activity.get("from") or {}
+    # The person pressing is who Teams says it is, never who the card was made for:
+    # cards in a channel are shared, and roles decide what each person may do.
+    if sender.get("aadObjectId"):
+        state["aad"] = sender["aadObjectId"]
+        state["name"] = sender.get("name") or state.get("name", "")
     state.setdefault("name", sender.get("name", ""))
     state.setdefault("aad", sender.get("aadObjectId", ""))
     tenant_id = ((activity.get("channelData") or {}).get("tenant") or {}).get("id", "")
@@ -5777,14 +7275,47 @@ def handle_action(activity):
         state["rdate"] = str(data["rdate"])[:10]
     if data.get("sys_filter") in dict(REGISTER_FILTERS):  # the register's filters (screen 44)
         state["sys_filter"] = data["sys_filter"]
+    for key, allowed in (
+        ("want", LOCKED),
+        ("feature", PRO),
+        ("ctl_filter", dict(CONTROL_FILTERS)),
+        ("control_open", regulations.CONTROL),
+    ):
+        if data.get(key) in allowed:
+            state[key] = data[key]
+    if data.get("person"):  # the preview pickers (screens 47, 49)
+        state["person"] = str(data["person"])[:64]
     if data.get("control") in regulations.CONTROL:  # a task's buttons (screens 23, 27)
         state["ev_control"] = data["control"]
     if data.get("scope") in SCOPES:
         state["ev_scope"] = data["scope"]
 
     target = data.get("to", 1)
+    target = int(target) if str(target).isdigit() else target
+    blocked = _needs(target, data, state) if action.get("verb") == VERB else None
     if action.get("verb") != VERB:
         card = first_card()
+    elif blocked and blocked[0] == "role":
+        state["want"] = blocked[1]
+        card = SCREENS[_arrive(state, 50)](state)
+    elif blocked:
+        state["feature"] = blocked[1]
+        card = SCREENS[_arrive(state, 52)](state)
+    elif target == "ask_access":  # screen 50
+        _ask_access(tenant_id, state, activity.get("serviceUrl", ""))
+        card = SCREENS[_arrive(state, 50)](state)
+    elif target in ("grant", "decline"):  # screen 46
+        _decide_request(
+            tenant_id, state, data.get("request"), target == "grant", activity.get("serviceUrl", "")
+        )
+        card = SCREENS[_arrive(state, 46)](state)
+    elif target == "undo_access":
+        _undo_request(tenant_id, state)
+        card = SCREENS[_arrive(state, 46)](state)
+    elif target == "review_resubmit":  # screen 45: the owner sends it again
+        _decide(tenant_id, state, None, activity.get("serviceUrl", ""))
+        state["notice"] = f"{state.get('sys_name') or 'The system'} is waiting for review again."
+        card = SCREENS[_arrive(state, 45)](state)
     elif target == "back":  # no saving: just show the previous screen again
         card = SCREENS[_back_screen(state)](state)
     elif target == "defaults":  # "Use defaults" on screen 5: skip the setup forms
@@ -5943,7 +7474,7 @@ def _undo_not_applicable(tenant_id, state):
     key = (undo["control"], undo["system"])
     kept = [
         r
-        for r in workspace.onboarding.get("evidence", [])
+        for r in _saved({"tenant": tenant_id}).get("evidence", [])
         if (r.get("control"), r.get("system", "")) != key
     ]
     if undo.get("before"):
@@ -5954,11 +7485,9 @@ def _undo_not_applicable(tenant_id, state):
 
 
 def _clear_not_applicable(tenant_id):
-    workspace = TeamsWorkspace.objects.filter(tenant_id=tenant_id).first()
-    if workspace and workspace.onboarding.get("evidence"):
-        kept = [r for r in workspace.onboarding["evidence"] if r.get("status") != "na"]
-        workspace.onboarding = {**workspace.onboarding, "evidence": kept}
-        workspace.save(update_fields=["onboarding", "updated_at"])
+    records = _saved({"tenant": tenant_id}).get("evidence")
+    if records:
+        _save(tenant_id, JOB, evidence=[r for r in records if r.get("status") != "na"])
 
 
 def _save_team_setup(tenant_id, state):
@@ -6131,7 +7660,7 @@ def _save_team_part(tenant_id, state, fields):
     workspace = TeamsWorkspace.objects.filter(tenant_id=tenant_id).first()
     if not workspace:
         return
-    team = {**(workspace.onboarding.get("team_setup") or {})}
+    team = {**(_saved({"tenant": tenant_id}).get("team_setup") or {})}
     if fields is PEOPLE_FIELDS:
         members = _team_members(state)
         for key, *_ in PEOPLE_GROUPS:
