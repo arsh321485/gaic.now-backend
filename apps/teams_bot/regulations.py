@@ -1,9 +1,9 @@
 """
 Regulation library content shown in Teams (region briefing, library, law detail,
 deadlines) and the AI system assessment (system assessment, next best actions, tasks,
-reports). The laws come from the gaic.now design screens (see laws.py); each
+reports). The laws come from the iso42001ready design screens (see laws.py); each
 obligation is closed by the control its ISO/IEC 42001 mapping points to. Replace
-with the gaic.now engine's data when it is wired in.
+with the iso42001ready engine's data when it is wired in.
 """
 
 from .laws import LAWS

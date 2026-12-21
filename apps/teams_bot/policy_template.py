@@ -18,7 +18,7 @@ SECTIONS = [
             (
                 "p",
                 "This is a draft for approval by the {approver}. It was prepared from "
-                "the details {org} gave in gaic.now.",
+                "the details {org} gave in iso42001ready.",
             ),
             (
                 "table",
@@ -311,7 +311,7 @@ SECTIONS = [
             (
                 "p",
                 "**AI Governance Office** is a small team under the CIO/CDO that runs "
-                "the register (kept in gaic.now), triages intake requests, coordinates "
+                "the register (kept in iso42001ready), triages intake requests, coordinates "
                 "assessments and reports metrics.",
             ),
             (
@@ -432,7 +432,7 @@ SECTIONS = [
                 "ol",
                 [
                     "**Intake.** The AI Owner submits the use case to the AI Governance "
-                    "Office (in gaic.now): purpose, expected benefit, users, data used, "
+                    "Office (in iso42001ready): purpose, expected benefit, users, data used, "
                     "vendor or model, and whether it touches people, products or production "
                     "systems.",
                     "**Classification.** The AI Governance Office assigns a tier (Section "
@@ -715,7 +715,7 @@ SECTIONS = [
             (
                 "p",
                 "**Regulatory watch.** No draft or phasing-in AI laws are tracked for "
-                "these regions today. gaic.now tracks these changes and the policy owner "
+                "these regions today. iso42001ready tracks these changes and the policy owner "
                 "updates this policy within 90 days of a material change.",
             ),
         ],
@@ -816,8 +816,8 @@ SECTIONS = [
                         "AI-CN-001",
                         "{org}",
                         "CV Screening Assistant",
-                        "Named in gaic.now",
-                        "Recorded in gaic.now",
+                        "Named in iso42001ready",
+                        "Recorded in iso42001ready",
                         "Restricted (personal data)",
                         "Limited",
                         "Business AI Lead",
@@ -828,8 +828,8 @@ SECTIONS = [
             ),
             (
                 "p",
-                "Generated from the AI systems registered in gaic.now. The live register "
-                "is kept in gaic.now.",
+                "Generated from the AI systems registered in iso42001ready. The live register "
+                "is kept in iso42001ready.",
             ),
         ],
     },

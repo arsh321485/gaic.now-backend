@@ -1,5 +1,5 @@
 """
-Django settings for the gaic.now backend.
+Django settings for the iso42001ready backend.
 
 All environment-specific values are read from `.env` (see `.env.example`).
 """
@@ -136,7 +136,7 @@ SIMPLE_JWT = {
 }
 
 SPECTACULAR_SETTINGS = {
-    "TITLE": "gaic.now API",
+    "TITLE": "iso42001ready API",
     "VERSION": "1.0.0",
     "SERVE_INCLUDE_SCHEMA": False,
 }

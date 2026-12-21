@@ -98,13 +98,23 @@ def test_sign_in_without_teams_app_reports_not_installed(msal_app, db):
 
 
 def test_sign_in_opens_gaic_dashboard_once_the_teams_app_set_it_up(msal_app, db):
-    dashboard = "https://teams.microsoft.com/l/channel/19%3Adash%40thread.tacv2/GAIC%20Dashboard"
+    dashboard = (
+        "https://teams.microsoft.com/l/channel/19%3Adash%40thread.tacv2/ISO42001%20Dashboard"
+    )
     TeamsWorkspace.objects.create(
-        tenant_id=TENANT, team_id="team-1", team_name="GAIC.now", status="ready", web_url=dashboard
+        tenant_id=TENANT,
+        team_id="team-1",
+        team_name="iso42001ready",
+        status="ready",
+        web_url=dashboard,
     )
     data = payload(sign_in(Client()))
     assert data["teams_url"] == dashboard
-    assert data["teams_team"] == {"status": "ready", "team_id": "team-1", "team_name": "GAIC.now"}
+    assert data["teams_team"] == {
+        "status": "ready",
+        "team_id": "team-1",
+        "team_name": "iso42001ready",
+    }
 
 
 def test_sign_in_ignores_a_removed_teams_app(msal_app, db):

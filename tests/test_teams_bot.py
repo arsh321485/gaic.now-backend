@@ -17,7 +17,9 @@ GROUP = "aaaa1111-0000-0000-0000-000000000001"
 BOT = "28:test-client"
 SERVICE = "https://smba.trafficmanager.net/in/"
 DASHBOARD_ID = "19:dash@thread.tacv2"
-DASHBOARD_URL = "https://teams.microsoft.com/l/channel/19%3Adash%40thread.tacv2/GAIC%20Dashboard"
+DASHBOARD_URL = (
+    "https://teams.microsoft.com/l/channel/19%3Adash%40thread.tacv2/ISO42001%20Dashboard"
+)
 INSTALLER = "bbbbbbbb-0000-0000-0000-000000000002"
 
 
@@ -66,7 +68,7 @@ def install_activity(kind="conversationUpdate"):
         "conversation": {"id": "19:general@thread.tacv2"},
         "channelData": {
             "tenant": {"id": TENANT},
-            "team": {"id": "19:general@thread.tacv2", "aadGroupId": GROUP, "name": "GAIC.now"},
+            "team": {"id": "19:general@thread.tacv2", "aadGroupId": GROUP, "name": "iso42001ready"},
         },
     }
     if kind == "installationUpdate":
@@ -116,9 +118,9 @@ def test_install_creates_dashboard_and_posts_onboarding_card(trusted, connector,
     graph = FakeGraph()
     assert run_install(graph).status_code == 200
 
-    assert graph.created == ["GAIC Dashboard"]
+    assert graph.created == ["ISO42001 Dashboard"]
     ws = TeamsWorkspace.objects.get(tenant_id=TENANT)
-    assert ws.status == "ready" and ws.team_id == GROUP and ws.team_name == "GAIC.now"
+    assert ws.status == "ready" and ws.team_id == GROUP and ws.team_name == "iso42001ready"
     assert ws.dashboard_channel_id == DASHBOARD_ID and ws.web_url == DASHBOARD_URL
     assert ws.created_by == installer
 
@@ -126,13 +128,13 @@ def test_install_creates_dashboard_and_posts_onboarding_card(trusted, connector,
     assert (service_url, tenant_id, channel_id) == (SERVICE, TENANT, DASHBOARD_ID)
     card = activity["attachments"][0]
     assert card["contentType"] == "application/vnd.microsoft.card.adaptive"
-    assert "What gaic.now will be able to do" in json.dumps(card["content"]["body"])
+    assert "What iso42001ready will be able to do" in json.dumps(card["content"]["body"])
 
 
 def test_installation_update_event_is_handled_too(trusted, connector, db):
     graph = FakeGraph()
     run_install(graph, install_activity("installationUpdate"))
-    assert graph.created == ["GAIC Dashboard"]
+    assert graph.created == ["ISO42001 Dashboard"]
     assert TeamsWorkspace.objects.get(tenant_id=TENANT).status == "ready"
 
 
@@ -168,6 +170,16 @@ def test_existing_dashboard_is_reused_and_other_channels_left_alone(trusted, con
     run_install(graph)
     assert graph.created == []
     assert install.CHANNELS == [(install.DASHBOARD_CHANNEL, install.CHANNELS[0][1])]
+    connector.post.assert_called_once()
+
+
+def test_dashboard_named_before_the_rename_is_used(trusted, connector, db):
+    """A team that has "GAIC Dashboard" gets no second dashboard; the welcome goes there."""
+    graph = FakeGraph(existing=["General", "GAIC Dashboard"])
+    run_install(graph)
+    assert graph.created == []
+    ws = TeamsWorkspace.objects.get(tenant_id=TENANT)
+    assert ws.dashboard_channel_id == "19:GAIC Dashboard@thread.tacv2"
     connector.post.assert_called_once()
 
 
@@ -236,7 +248,7 @@ def test_message_gets_a_help_reply(trusted, connector, db):
     send(activity)
     service_url, incoming, reply = connector.reply.call_args.args
     assert service_url == SERVICE and incoming["id"] == "act-1"
-    assert "gaic.now" in reply["text"]
+    assert "iso42001ready" in reply["text"]
 
 
 # --- request authentication ------------------------------------------------------------

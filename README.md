@@ -156,3 +156,23 @@ uv run ruff check --fix .    # lint
 uv run ruff format .         # format
 uv run pre-commit install    # run ruff on every commit
 ```
+
+### Faster tests on a local MongoDB
+
+On Atlas the suite takes about 40 minutes (every query crosses the internet); on a
+local MongoDB it takes about 1–2 minutes. Start a MongoDB just for tests (no admin
+rights needed; a small cache and no diagnostic data keep it light), then point the
+tests at it. `MONGODB_URI` set in the shell wins over `.env`, so nothing else changes.
+
+```powershell
+# once per boot, in its own terminal
+& "C:\Program Files\MongoDB\Server\8.0\bin\mongod.exe" --dbpath "$env:LOCALAPPDATA\gaic-test-mongo\data" `
+  --port 27018 --bind_ip 127.0.0.1 --wiredTigerCacheSizeGB 0.25 `
+  --setParameter diagnosticDataCollectionEnabled=false
+
+# run the tests against it
+$env:MONGODB_URI = "mongodb://127.0.0.1:27018"; uv run pytest --create-db
+```
+
+Create the data folder first (`mkdir $env:LOCALAPPDATA\gaic-test-mongo\data`). Run
+the suite on Atlas too before a release that changes how data is stored.

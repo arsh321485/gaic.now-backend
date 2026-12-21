@@ -131,13 +131,20 @@ def _regimes(region):
     return ", ".join(names) or "–"
 
 
+def _sector_name(details):
+    """The sector in words; for "Other", what the organisation typed."""
+    if details.get("sector") == "other" and details.get("sector_other"):
+        return details["sector_other"]
+    return SECTOR_NAMES.get(details.get("sector"), "")
+
+
 def _scope_rows(details, values):
     hq = details.get("hq") or (details.get("regions") or ["global"])[0]
     rows = [
         [
             values["{org}"],
             COUNTRY_NAMES.get(hq, ""),
-            SECTOR_NAMES.get(details.get("sector"), "").capitalize(),
+            _sector_name(details).capitalize(),
             _regimes(hq),
         ]
     ]
@@ -150,7 +157,7 @@ def _scope_rows(details, values):
 def _requirement_rows(details, template_rows):
     """Core business, then each region, then group functions."""
     core, china, functions = template_rows
-    sector = SECTOR_NAMES.get(details.get("sector"), "other")
+    sector = _sector_name(details) or "other"
     if details.get("sector") != "technology":
         core = [
             f"Core business ({sector})",
@@ -171,7 +178,7 @@ def _requirement_rows(details, template_rows):
                     f"{name} ({region.upper()})",
                     f"AI built, bought or used in {name}, or affecting people there",
                     f"Duties under {_join([law['name'] for law in laws])}",
-                    "Meet the obligations listed for these laws in the gaic.now regulation "
+                    "Meet the obligations listed for these laws in the iso42001ready regulation "
                     "library, and record evidence for each",
                 ]
             )
@@ -189,7 +196,7 @@ def _watch(details):
         return None
     return (
         f"**Regulatory watch.** {_join(moving)} {'is' if len(moving) == 1 else 'are'} still "
-        "being finalised or phased in. gaic.now tracks these changes and the policy owner "
+        "being finalised or phased in. iso42001ready tracks these changes and the policy owner "
         "updates this policy within 90 days of a material change."
     )
 
@@ -207,8 +214,8 @@ def _register_rows(details, systems, values):
                 f"AI-{region}-{number:03d}",
                 values["{org}"],
                 system.get("name") or "AI system",
-                system.get("owner_name") or "Named in gaic.now",
-                "Recorded in gaic.now",
+                system.get("owner_name") or "Named in iso42001ready",
+                "Recorded in iso42001ready",
                 "Restricted (personal data)" if "personal_data" in traits else "Internal",
                 TIER_SHORT.get(highest, highest),
                 "Business AI Lead",

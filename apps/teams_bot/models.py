@@ -5,7 +5,7 @@ from django.db import models
 
 
 class TeamsWorkspace(models.Model):
-    """The GAIC.now team in one organization's (tenant's) Microsoft Teams."""
+    """The iso42001ready team in one organization's (tenant's) Microsoft Teams."""
 
     class Status(models.TextChoices):
         CREATING = "creating", "Creating"
@@ -14,7 +14,7 @@ class TeamsWorkspace(models.Model):
         FAILED = "failed", "Failed"
         REMOVED = "removed", "App removed"
 
-    # One GAIC.now team per Microsoft tenant: the team the gaic.now Teams app
+    # One iso42001ready team per Microsoft tenant: the team the iso42001ready Teams app
     # was last installed into.
     tenant_id = models.CharField(max_length=64, unique=True)
     team_id = models.CharField(max_length=64, blank=True, default="")
@@ -23,7 +23,7 @@ class TeamsWorkspace(models.Model):
     # Link the login popup opens: the dashboard channel, else the team.
     web_url = models.URLField(max_length=2000, blank=True, default="")
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.CREATING)
-    # Whether the gaic.now Teams app (bot) is currently added to the team.
+    # Whether the iso42001ready Teams app (bot) is currently added to the team.
     bot_installed = models.BooleanField(default=False)
     # Answers from the onboarding cards (regions, plan, organisation, ...).
     onboarding = models.JSONField(default=dict, blank=True)
@@ -38,11 +38,11 @@ class TeamsWorkspace(models.Model):
         db_table = "teams_workspaces"
 
     def __str__(self):
-        return f"{self.team_name or 'GAIC.now'} ({self.tenant_id}, {self.status})"
+        return f"{self.team_name or 'iso42001ready'} ({self.tenant_id}, {self.status})"
 
     def teams_link(self):
         """
-        Link that opens GAIC Dashboard in the Teams tab. Built in Microsoft's
+        Link that opens ISO42001 Dashboard in the Teams tab. Built in Microsoft's
         documented deep-link format on teams.microsoft.com: Graph's own webUrl
         (teams.cloud.microsoft) loses the channel and lands on the last Chat.
         """
@@ -50,4 +50,53 @@ class TeamsWorkspace(models.Model):
             return self.web_url
         query = urlencode({"groupId": self.team_id, "tenantId": self.tenant_id})
         channel = quote(self.dashboard_channel_id, safe="")
-        return f"https://teams.microsoft.com/l/channel/{channel}/{quote('GAIC Dashboard')}?{query}"
+        return (
+            f"https://teams.microsoft.com/l/channel/{channel}/{quote('ISO42001 Dashboard')}?{query}"
+        )
+
+
+class TeamsSignup(models.Model):
+    """
+    One organisation's way through the Teams onboarding cards (screens 2 to 10): its
+    answers on screens 2 to 5 and when it reached each later step. The answers the
+    rest of the app reads (setup, policy, trial) stay on TeamsWorkspace.onboarding.
+    """
+
+    tenant_id = models.CharField(max_length=64, unique=True)
+    # Furthest screen reached; Back never lowers it.
+    step = models.PositiveSmallIntegerField(default=0)
+    completed = models.BooleanField(default=False)
+    # Screen 2
+    regions = models.JSONField(default=list, blank=True)
+    email = models.CharField(max_length=200, blank=True, default="")
+    # Where the email came from: "login" (iso42001ready sign-in), "teams" (Teams
+    # profile), "typed" (entered or changed by the person).
+    email_source = models.CharField(max_length=10, blank=True, default="")
+    terms_accepted_at = models.DateTimeField(null=True, blank=True)
+    # Screen 3
+    plan = models.CharField(max_length=10, blank=True, default="")
+    org = models.CharField(max_length=60, blank=True, default="")
+    privacy_accepted_at = models.DateTimeField(null=True, blank=True)
+    # Screen 4
+    consent_accepted_at = models.DateTimeField(null=True, blank=True)
+    consented_permissions = models.JSONField(default=list, blank=True)
+    # Screen 5: "start" (the setup forms) or "defaults"
+    choice = models.CharField(max_length=10, blank=True, default="")
+    installed_at = models.DateTimeField(null=True, blank=True)
+    # Screens 6 to 10
+    setup_saved_at = models.DateTimeField(null=True, blank=True)
+    policy_created_at = models.DateTimeField(null=True, blank=True)
+    policy_ready_at = models.DateTimeField(null=True, blank=True)
+    last_policy_edit_at = models.DateTimeField(null=True, blank=True)
+    compare_viewed_at = models.DateTimeField(null=True, blank=True)
+    trial_started_at = models.DateTimeField(null=True, blank=True)
+    # {"name", "aad"} of whoever pressed the last button
+    updated_by = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "teams_signups"
+
+    def __str__(self):
+        return f"{self.org or self.tenant_id} (step {self.step})"

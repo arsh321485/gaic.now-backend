@@ -1,11 +1,11 @@
 """
-The gaic.now regulation library, as given in the design screens
+The iso42001ready regulation library, as given in the design screens
 (files/ms-teams-screens/28-regulation-library.html and 29-regulation-detail.html).
 
 Each obligation is (references, duty, ISO/IEC 42001 mapping) and, for China, the
 system traits that make it apply. Where the design lists only the first obligations
 of a law ("and 16 more"), `obligation_count` is the law's full number.
-Replace with the gaic.now engine's data when it is wired in.
+Replace with the iso42001ready engine's data when it is wired in.
 """
 
 LAWS = [

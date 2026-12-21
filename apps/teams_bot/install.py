@@ -1,9 +1,9 @@
 """
-What happens when the gaic.now Teams app is added to (or removed from) a team.
+What happens when the iso42001ready Teams app is added to (or removed from) a team.
 
 Adding the app to a team grants its RSC permissions for that team only, so
 the team's owner approves it themselves; no tenant admin is needed. With
-them we make sure the GAIC Dashboard channel exists and post the onboarding
+them we make sure the ISO42001 Dashboard channel exists and post the onboarding
 card (apps.teams_bot.onboarding) there.
 """
 
@@ -18,15 +18,19 @@ from .models import TeamsWorkspace
 
 logger = logging.getLogger(__name__)
 
-DASHBOARD_CHANNEL = "GAIC Dashboard"
+DASHBOARD_CHANNEL = "ISO42001 Dashboard"
+# Names the dashboard channel had before the iso42001ready rename; a team that has
+# one keeps using it instead of getting a second dashboard.
+OLD_DASHBOARD_CHANNELS = ["GAIC Dashboard"]
+DASHBOARD_NAMES = [DASHBOARD_CHANNEL, *OLD_DASHBOARD_CHANNELS]
 CHANNELS = [
-    (DASHBOARD_CHANNEL, "GAIC.now dashboard for your AI compliance status."),
+    (DASHBOARD_CHANNEL, "iso42001ready dashboard for your AI compliance status."),
 ]
 # The app's RSC permissions (manifest), granted per team by its owner when the
 # app is added to a team; no admin.
 RSC_PERMISSIONS = [
-    "Channel.Create.Group",  # create the GAIC Dashboard channel
-    "ChannelSettings.Read.Group",  # list channels, find GAIC Dashboard
+    "Channel.Create.Group",  # create the ISO42001 Dashboard channel
+    "ChannelSettings.Read.Group",  # list channels, find ISO42001 Dashboard
     "TeamSettings.Read.Group",  # team name
     "TeamMember.Read.Group",  # pick compliance team members (later)
 ]
@@ -61,8 +65,13 @@ def _workspace(tenant_id):
         return TeamsWorkspace.objects.get(tenant_id=tenant_id)
 
 
+def dashboard_of(channels):
+    """The dashboard channel among {lowercase name: channel}, under its new or old name."""
+    return next((channels[n.lower()] for n in DASHBOARD_NAMES if n.lower() in channels), None)
+
+
 def ensure_channels(tenant_id, group_id):
-    """Create missing GAIC channels. Returns (channels by lowercase name, names created)."""
+    """Create missing channels. Returns (channels by lowercase name, names created)."""
     resp = bot_api.graph(
         "GET", f"/teams/{group_id}/channels?$select=id,displayName,webUrl", tenant_id
     )
@@ -73,6 +82,8 @@ def ensure_channels(tenant_id, group_id):
     created = []
     for name, description in CHANNELS:
         if name.lower() in channels:
+            continue
+        if name == DASHBOARD_CHANNEL and dashboard_of(channels):
             continue
         resp = bot_api.graph(
             "POST",
@@ -114,7 +125,7 @@ def handle_install(activity):
 
     try:
         channels, _ = ensure_channels(tenant_id, group_id)
-        dashboard = channels.get(DASHBOARD_CHANNEL.lower())
+        dashboard = dashboard_of(channels)
         workspace.bot_installed = True
         if dashboard:
             workspace.dashboard_channel_id = dashboard.get("id", "")
@@ -128,7 +139,7 @@ def handle_install(activity):
                 )
         workspace.status = TeamsWorkspace.Status.READY
     except Exception as exc:
-        logger.exception("GAIC.now Teams setup failed for team %s", group_id)
+        logger.exception("iso42001ready Teams setup failed for team %s", group_id)
         workspace.status = TeamsWorkspace.Status.FAILED
         workspace.error = str(exc)[:2000]
     workspace.save()

@@ -1,5 +1,6 @@
 import json
 import logging
+import threading
 from pathlib import Path
 
 from django.conf import settings
@@ -13,14 +14,14 @@ from .auth import BotAuthError, verify_request
 logger = logging.getLogger(__name__)
 
 HELP_TEXT = (
-    "Hi! I'm gaic.now. I post AI governance updates in GAIC Dashboard. "
-    'Send "setup" to start the gaic.now setup again, or "digest" for your weekly digest. '
+    "Hi! I'm iso42001ready. I post AI governance updates in ISO42001 Dashboard. "
+    'Send "setup" to start the iso42001ready setup again, or "digest" for your weekly digest. '
     f"Open the full dashboard at {settings.FRONTEND_URL}"
 )
 
 
 def _words(activity):
-    # In channels the text includes the <at>gaic.now</at> mention; only the words matter.
+    # In channels the text includes the <at>iso42001ready</at> mention; only the words matter.
     return (activity.get("text") or "").lower().replace("</at>", " ").split()
 
 
@@ -31,6 +32,32 @@ def _wants_setup(activity):
 
 def _tenant(activity):
     return ((activity.get("channelData") or {}).get("tenant") or {}).get("id", "")
+
+
+def _run_later(fn, *args):
+    """Run `fn` after Teams has its 200, logging anything that goes wrong."""
+
+    def run():
+        try:
+            fn(*args)
+        except Exception:
+            logger.exception("Background Teams work failed")
+
+    threading.Thread(target=run, daemon=True).start()
+
+
+def _show_next_card(activity):
+    """Replace the card whose button was pressed with the next one (a new post if that fails)."""
+    message = bot_api.card_activity(onboarding.handle_submit(activity))
+    service_url = activity["serviceUrl"]
+    pressed_on = activity.get("replyToId")
+    if pressed_on:
+        try:
+            bot_api.update(service_url, activity, pressed_on, message)
+            return
+        except bot_api.BotApiError as exc:
+            logger.warning("Could not update the card, posting a new one: %s", exc)
+    bot_api.reply(service_url, activity, message)
 
 
 @csrf_exempt
@@ -59,6 +86,10 @@ def bot_messages(request):
         if kind == "invoke" and activity.get("name") == "adaptiveCard/action":
             # A button on an onboarding card: the response body replaces the card.
             return JsonResponse(onboarding.handle_action(activity))
+        if kind == "message" and (activity.get("value") or {}).get("verb") == onboarding.VERB:
+            # A button (Action.Submit) on an onboarding card: answer now, swap the card after.
+            _run_later(_show_next_card, activity)
+            return HttpResponse(status=200)
         if kind in ("conversationUpdate", "installationUpdate"):
             if install.bot_added(activity):
                 install.handle_install(activity)

@@ -12,7 +12,9 @@ TENANT = "11111111-2222-3333-4444-555555555555"
 OID = "aaaaaaaa-0000-0000-0000-000000000001"
 TEAM_ID = "aaaa1111-0000-0000-0000-000000000001"
 TEAM_URL = "https://teams.microsoft.com/l/team/19%3Aabc%40thread.tacv2/conversations?groupId=x"
-DASHBOARD_URL = "https://teams.microsoft.com/l/channel/19%3Adash%40thread.tacv2/GAIC%20Dashboard"
+DASHBOARD_URL = (
+    "https://teams.microsoft.com/l/channel/19%3Adash%40thread.tacv2/ISO42001%20Dashboard"
+)
 FRONTEND = "http://localhost:5173"
 CHANNEL_NAMES = [name for name, _ in setup.CHANNELS]
 
@@ -30,7 +32,7 @@ class FakeResponse:
 
 def channel_list(names):
     def channel(name):
-        url = DASHBOARD_URL if name == setup.DASHBOARD_CHANNEL else f"https://t/{name}"
+        url = DASHBOARD_URL if name == install.DASHBOARD_CHANNEL else f"https://t/{name}"
         return {"id": f"19:{name}@thread.tacv2", "displayName": name, "webUrl": url}
 
     return FakeResponse(200, {"value": [channel(n) for n in names]})
@@ -60,7 +62,7 @@ class FakeGraph:
         return [body for m, p, body in self.calls if m == "POST" and p == path]
 
 
-TEAM = FakeResponse(200, {"id": TEAM_ID, "displayName": "GAIC.now", "webUrl": TEAM_URL})
+TEAM = FakeResponse(200, {"id": TEAM_ID, "displayName": "iso42001ready", "webUrl": TEAM_URL})
 NOT_FOUND = FakeResponse(404)
 NO_TEAMS = FakeResponse(200, {"value": []})
 CREATED = FakeResponse(202, headers={"Content-Location": f"/teams('{TEAM_ID}')"})
@@ -99,11 +101,11 @@ def test_creates_team_with_gaic_channels_and_opens_dashboard(user):
     assert result == {
         "status": "ready",
         "team_id": TEAM_ID,
-        "team_name": "GAIC.now",
+        "team_name": "iso42001ready",
         "web_url": DASHBOARD_URL,
     }
     (body,) = graph.posted("/teams")
-    assert body["displayName"] == "GAIC.now" and body["visibility"] == "private"
+    assert body["displayName"] == "iso42001ready" and body["visibility"] == "private"
     assert body["template@odata.bind"].endswith("teamsTemplates('standard')")
     assert [c["displayName"] for c in body["channels"]] == CHANNEL_NAMES
     ws = TeamsWorkspace.objects.get(tenant_id=TENANT)
@@ -248,7 +250,17 @@ def test_next_sign_in_picks_up_provisioned_team_without_creating_again(user):
 
 
 def test_existing_joined_team_is_adopted_not_duplicated(user):
-    joined = FakeResponse(200, {"value": [{"id": TEAM_ID, "displayName": "gaic.now"}]})
+    joined = FakeResponse(200, {"value": [{"id": TEAM_ID, "displayName": "iso42001ready"}]})
+    graph = FakeGraph({("GET", "/me/joinedTeams"): [joined], ("GET", f"/teams/{TEAM_ID}"): [TEAM]})
+
+    result = run(graph, user)
+    assert result["status"] == "ready" and result["team_id"] == TEAM_ID
+    assert graph.posted("/teams") == []
+
+
+def test_team_named_before_the_rename_is_adopted(user):
+    """Organisations set up as "GAIC.now" keep that team instead of getting a second one."""
+    joined = FakeResponse(200, {"value": [{"id": TEAM_ID, "displayName": "GAIC.now"}]})
     graph = FakeGraph({("GET", "/me/joinedTeams"): [joined], ("GET", f"/teams/{TEAM_ID}"): [TEAM]})
 
     result = run(graph, user)
@@ -327,7 +339,7 @@ def ensure():
         ensure.return_value = {
             "status": "ready",
             "team_id": TEAM_ID,
-            "team_name": "GAIC.now",
+            "team_name": "iso42001ready",
             "web_url": DASHBOARD_URL,
         }
         yield ensure
@@ -427,10 +439,10 @@ def test_teams_link_opens_dashboard_in_documented_format(db):
         tenant_id=TENANT,
         team_id=TEAM_ID,
         dashboard_channel_id="19:dash@thread.tacv2",
-        web_url="https://teams.cloud.microsoft/l/channel/x/GAIC%20Dashboard",
+        web_url="https://teams.cloud.microsoft/l/channel/x/ISO42001%20Dashboard",
     )
     assert ws.teams_link() == (
-        "https://teams.microsoft.com/l/channel/19%3Adash%40thread.tacv2/GAIC%20Dashboard"
+        "https://teams.microsoft.com/l/channel/19%3Adash%40thread.tacv2/ISO42001%20Dashboard"
         f"?groupId={TEAM_ID}&tenantId={TENANT}"
     )
     assert TeamsWorkspace(tenant_id=TENANT, web_url=TEAM_URL).teams_link() == TEAM_URL

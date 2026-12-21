@@ -3,14 +3,22 @@ import re
 from unittest.mock import patch
 
 import pytest
+from django.contrib.auth import get_user_model
 from django.test import Client
 
 from apps.teams_bot import onboarding
-from apps.teams_bot.models import TeamsWorkspace
+from apps.teams_bot.models import TeamsSignup, TeamsWorkspace
 
 URL = "/api/v1/teams/bot/messages/"
 TENANT = "11111111-2222-3333-4444-555555555555"
 SERVICE = "https://smba.trafficmanager.net/in/"
+
+
+@pytest.fixture(autouse=True)
+def no_teams_member_lookup():
+    """Screen 2 asks Teams for the presser's email when they never signed in; not in tests."""
+    with patch("apps.teams_bot.bot_api.member", return_value={}) as member:
+        yield member
 
 
 @pytest.fixture(autouse=True)
@@ -20,27 +28,49 @@ def trusted(settings):
         yield
 
 
+def all_actions(items):
+    """Every button in these card elements: action sets and rows that are buttons."""
+    for item in items:
+        if item.get("type") == "ActionSet":
+            yield from item["actions"]
+        if item.get("selectAction"):
+            yield item["selectAction"]
+        for column in item.get("columns", []):
+            yield from all_actions(column.get("items", []))
+        yield from all_actions(item.get("items", []))
+
+
 def press(card, title, **inputs):
     """Press a button on `card` (sending `inputs`) and return the card Teams shows next."""
-    in_body = [a for b in card["body"] if b.get("type") == "ActionSet" for a in b["actions"]]
-    action = next(a for a in [*card["actions"], *in_body] if a["title"] == title)
+    found = [*card["actions"], *all_actions(card["body"])]
+    action = next(a for a in found if a.get("title") == title)
     data = {**action["data"]}
     if action.get("associatedInputs") != "none":
         data.update(inputs)
+    assert action["type"] == "Action.Submit"
+    # Teams sends an Action.Submit press as a message: the button data plus the inputs.
     activity = {
-        "type": "invoke",
-        "name": "adaptiveCard/action",
+        "type": "message",
+        "id": "1700000000002",
+        "replyToId": "1700000000001",
         "serviceUrl": SERVICE,
         "from": {"id": "29:x", "name": "Priya Sharma", "aadObjectId": "aad-1"},
+        "conversation": {"id": "19:dash@thread.tacv2;messageid=1700000000001"},
         "channelData": {"tenant": {"id": TENANT}},
-        "value": {"action": {"type": "Action.Execute", "verb": action["verb"], "data": data}},
+        "value": data,
     }
-    res = Client().post(URL, json.dumps(activity), content_type="application/json")
+    with (
+        patch("apps.teams_bot.views._run_later", lambda fn, *args: fn(*args)),
+        patch("apps.teams_bot.bot_api.update") as update,
+    ):
+        res = Client().post(URL, json.dumps(activity), content_type="application/json")
     assert res.status_code == 200
-    body = res.json()
-    assert body["statusCode"] == 200
-    assert body["type"] == "application/vnd.microsoft.card.adaptive"
-    return body["value"]
+    # The card that was pressed is replaced in place with the next one.
+    service_url, sent, message_id, message = update.call_args.args
+    assert (service_url, sent["id"], message_id) == (SERVICE, activity["id"], "1700000000001")
+    attachment = message["attachments"][0]
+    assert attachment["contentType"] == "application/vnd.microsoft.card.adaptive"
+    return attachment["content"]
 
 
 def title(card):
@@ -95,8 +125,8 @@ def screen_four():
 
 def test_screen_one_explains_permissions_with_dashboard_only():
     card = onboarding.first_card()
-    assert title(card) == "What gaic.now will be able to do"
-    assert "Create the GAIC Dashboard channel" in texts(card)
+    assert title(card) == "What iso42001ready will be able to do"
+    assert "Create the ISO42001 Dashboard channel" in texts(card)
     assert "GAIC Alerts" not in texts(card)
     assert buttons(card) == ["Looks good, continue →"]
 
@@ -143,8 +173,9 @@ def test_screens_two_to_five_follow_the_designs(db, client):
     assert pictures(five) == [
         "hero-installed",
         "logo",
-        "step-done",
+        "step-5",
         "party",
+        "pill-installed",
         "flow-1",
         "flow-2",
         "badge-pro",
@@ -159,21 +190,21 @@ def test_full_flow_one_to_five_and_saves_answers(db):
 
     two = screen_two(db)
     assert title(two) == "Where do you build, sell or use AI?"
-    assert "Pro trial · Everything, free for 14 days" in texts(two)
+    assert re.findall(r'"id": "(\w+)"', texts(two)) == ["regions", "email", "agree"]
 
     three = screen_three()
-    assert title(three) == "Try gaic.now as your team would"
+    assert title(three) == "Try iso42001ready as your team would"
     # No chat-app or regions questions on screen 3: only plan and organisation.
     assert re.findall(r'"id": "(\w+)"', texts(three)) == ["plan", "org", "agree"]
     assert "Where does your team chat?" not in texts(three)
     assert "Where do you build" not in texts(three)
 
     four = screen_four()
-    assert title(four) == "gaic.now is asking to join Northwind Group"
+    assert title(four) == "iso42001ready is asking to join Northwind Group"
     assert TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding == {}  # nothing saved yet
 
     five = press(four, "Accept ✓")
-    assert title(five) == "gaic.now is installed"
+    assert title(five) == "iso42001ready is installed"
     assert "Hi **Priya Sharma**!" in texts(five)
     assert "CN China, IN India" in texts(five)
     assert "Pro trial" in texts(five)
@@ -226,31 +257,52 @@ def test_screen_three_needs_organisation_name(db):
         org="  ",
         agree="true",
     )
-    assert title(again) == "Try gaic.now as your team would"
+    assert title(again) == "Try iso42001ready as your team would"
     assert "Enter your organisation name." in texts(again)
 
 
 def test_back_goes_to_the_previous_screen(db):
-    assert title(press(screen_two(db), "← Back")) == "What gaic.now will be able to do"
+    assert title(press(screen_two(db), "← Back")) == "What iso42001ready will be able to do"
     four = screen_four()
     assert four["actions"][0]["title"] == "← Back"
     back = press(four, "← Back")
-    assert title(back) == "Try gaic.now as your team would"
+    assert title(back) == "Try iso42001ready as your team would"
     org = next(b for b in back["body"] if b.get("id") == "org")
     assert org["value"] == "Northwind Group"
 
 
+def find_input(card, input_id):
+    """An input anywhere on the card (forms put some side by side in columns)."""
+
+    def walk(items):
+        for item in items:
+            if item.get("id") == input_id:
+                yield item
+            for column in item.get("columns", []):
+                yield from walk(column.get("items", []))
+            yield from walk(item.get("items", []))
+
+    return next(walk(card["body"]))
+
+
 def value_of(card, input_id):
-    return next(b for b in card["body"] if b.get("id") == input_id)["value"]
+    return find_input(card, input_id)["value"]
 
 
 def test_start_opens_setup_one_prefilled_from_sign_up(db):
     six = press(press(screen_four(), "Accept ✓"), "🚀 Start")
-    assert "setup · 1 of 2" in texts(six)
+    assert "Setup 1 of 2" in texts(six)
     assert value_of(six, "org") == "Northwind Group"
-    assert value_of(six, "regions") == "cn,in"
-    assert value_of(six, "hq") == "cn"
-    assert value_of(six, "sector") == "technology" and value_of(six, "size") == "50-249"
+    # Dropdowns start empty: "Select ..." until the user picks.
+    for input_id, placeholder in (
+        ("sector", "Select sector"),
+        ("size", "Select size"),
+        ("hq", "Select headquarters"),
+    ):
+        picker = find_input(six, input_id)
+        assert picker["value"] == "" and picker["placeholder"] == placeholder
+        assert picker["isRequired"] is True
+    assert "regions" not in re.findall(r'"id": "(\w+)"', texts(six))
     assert buttons(six) == ["Next ➡️"]
 
 
@@ -269,15 +321,16 @@ def setup_two():
 
 def test_setup_two_lists_laws_for_the_chosen_regions(db):
     seven = setup_two()
-    assert "setup · 2 of 2" in texts(seven)
+    assert "Setup 2 of 2" in texts(seven)
     laws = next(b for b in seven["body"] if b.get("id") == "laws")
     assert [c["title"] for c in laws["choices"]] == [
-        "EU · European Union AI rules",
+        "EU · EU AI Act",
         "CN · China AI rules",
     ]
     assert value_of(seven, "standards") == "iso42001"
     assert value_of(seven, "owner") == "Head of Legal & Compliance"
-    assert value_of(seven, "approver") == "board" and value_of(seven, "iso_months") == "24"
+    assert value_of(seven, "approver") == "" and value_of(seven, "iso_months") == ""
+    assert find_input(seven, "approver")["placeholder"] == "Select who approves"
 
 
 def test_create_my_policy_saves_setup_and_shows_pro_card(db):
@@ -297,13 +350,20 @@ def test_create_my_policy_saves_setup_and_shows_pro_card(db):
         tools="m365-copilot,claude,not-a-tool",
         other_tools="Perplexity",
     )
-    assert title(eight) == "Your policy is written. Pro makes it happen."
-    assert "Northwind Group to register every AI system" in texts(eight)
-    assert texts(eight).count("**1**") == 1 and "**8**" in texts(eight)
-    assert buttons(eight) == [
+    assert title(eight) == "Your AI governance policy is ready"
+    assert "Written for **Northwind Group** in China, European Union" in texts(eight)
+    assert "13 sections and 3 annexes · Draft for approval" in texts(eight)
+    assert buttons(eight) == []  # only ← Back; the rest are in the card
+    assert body_buttons(eight) == [
+        "📄 Open the policy",
+        "📝 Download Word",
+        None,  # "See what is inside" shows the 16 parts
+        "✏️ Edit a section",
+        "⚙️ Change policy details",
         "🚀 Start 14-day Pro trial",
         "⭐ Compare plans",
     ]
+    assert "#annex-c)" in texts(eight) and "ISO 42001 A.4.2 · A.6.2" in texts(eight)
 
     setup = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["setup"]
     assert setup["org"] == "Northwind Group" and setup["sector"] == "financial"
@@ -325,7 +385,7 @@ def test_policy_needs_an_owner_and_something_to_cover(db):
 def test_use_defaults_skips_the_forms(db):
     TeamsWorkspace.objects.create(tenant_id=TENANT, team_id="team-1", status="ready")
     eight = press(press(screen_four(), "Accept ✓"), "⏩ Use defaults")
-    assert title(eight) == "Your policy is written. Pro makes it happen."
+    assert title(eight) == "Your AI governance policy is ready"
 
     saved = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding
     assert saved["policy_created"]["used_defaults"] is True
@@ -371,18 +431,19 @@ def trial_started():
 
 def test_compare_plans_shows_what_pro_adds(team):
     nine = press(policy_written(), "⭐ Compare plans")
-    assert "Compliance tracking is part of gaic.now Pro." in texts(nine)
+    assert title(nine) == "Compliance tracking is part of iso42001ready Pro"
+    assert texts(nine).count("✓ Included") == 7  # Free: the policy; Pro: all six
     assert "ISO/IEC 42001 certification readiness" in texts(nine)
-    assert buttons(nine) == ["🚀 Start 14-day Pro trial", "📜 My AI policy"]
+    assert buttons(nine) == ["📜 My AI policy", "🚀 Start 14-day Pro trial"]
     back = press(nine, "📜 My AI policy")
-    assert title(back) == "Your policy is written. Pro makes it happen."
+    assert title(back) == "Your AI governance policy is ready"
 
 
 def test_start_trial_shows_trial_started_and_saves_end_date(team):
     ten = trial_started()
     trial = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["pro_trial"]
     assert trial["name"] == "Priya Sharma" and trial["started_at"]
-    assert f"(until {trial['ends_on']})" in texts(ten)
+    assert f"until **{onboarding._long_date(trial['ends_on'])}**" in texts(ten)
     assert buttons(ten) == [
         "⚙️ Set up your team and channels",
         "➕ Register AI system",
@@ -391,7 +452,7 @@ def test_start_trial_shows_trial_started_and_saves_end_date(team):
     # Starting again (e.g. from Compare plans) keeps the first trial and its end date.
     again = press(press(policy_written(), "⭐ Compare plans"), "🚀 Start 14-day Pro trial")
     assert TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["pro_trial"] == trial
-    assert f"(until {trial['ends_on']})" in texts(again)
+    assert f"until **{onboarding._long_date(trial['ends_on'])}**" in texts(again)
 
 
 def test_trial_card_opens_iso_readiness(team):
@@ -521,7 +582,7 @@ def test_unknown_regions_are_ignored(db):
     assert regions["value"] == "cn"
 
 
-@pytest.mark.parametrize("text", ["setup", "<at>gaic.now</at> setup", "Start"])
+@pytest.mark.parametrize("text", ["setup", "<at>iso42001ready</at> setup", "Start"])
 def test_setup_message_posts_the_first_card(db, text):
     activity = {
         "type": "message",
@@ -533,7 +594,7 @@ def test_setup_message_posts_the_first_card(db, text):
     with patch("apps.teams_bot.bot_api.reply") as reply:
         Client().post(URL, json.dumps(activity), content_type="application/json")
     card = reply.call_args.args[2]["attachments"][0]["content"]
-    assert title(card) == "What gaic.now will be able to do"
+    assert title(card) == "What iso42001ready will be able to do"
 
 
 # --- welcome posts when setup finishes (screens 15 to 17) ------------------------------
@@ -606,7 +667,7 @@ def test_control_panel_opens_region_briefing(team):
     eighteen = press(fourteen, "🗺️ Region briefing")
     assert title(eighteen) == "What applies where you operate"
     body = texts(eighteen)
-    assert "gaic.now tracks 1 law across 1 region, and what to do first." in body
+    assert "iso42001ready tracks 1 law across 1 region, and what to do first." in body
     assert "**China AI rules** · ✅ In force" in body
     assert "☐ Check algorithm filing requirements" in body
     assert buttons(eighteen) == [
@@ -834,7 +895,7 @@ def evidence():
 
 
 def body_buttons(card):
-    return [a["title"] for b in card["body"] if b.get("type") == "ActionSet" for a in b["actions"]]
+    return [a.get("title") for a in all_actions(card["body"])]
 
 
 def test_my_tasks_lists_the_next_five_with_buttons(team):
@@ -1076,7 +1137,7 @@ def test_weekly_digest_message_posts_the_digest(team):
     activity = {
         "type": "message",
         "id": "act-1",
-        "text": "<at>gaic.now</at> digest",
+        "text": "<at>iso42001ready</at> digest",
         "serviceUrl": SERVICE,
         "conversation": {"id": "19:dash@thread.tacv2"},
         "channelData": {"tenant": {"id": TENANT}},
@@ -1229,7 +1290,7 @@ def test_people_and_roles_from_the_control_panel(team):
     assert "**🛡️ Compliance** (1)" in body and '"Sam Lee"' in body
     assert "**🧑‍💻 Contributor** (1)" in body and '"Alex Chen"' in body
     assert "**👀 Viewer** (0)" in body and "Nobody yet" in body
-    assert "Everyone else who uses gaic.now gets the **viewer** role." in body
+    assert "Everyone else who uses iso42001ready gets the **viewer** role." in body
     assert buttons(people) == ["➕ Add or change people", "⬅️ Control panel"]
     assert title(press(people, "⬅️ Control panel")) == "Your AI compliance hub"
 
@@ -1256,7 +1317,7 @@ def test_change_a_persons_role(team, posts):
     assert [p["name"] for p in team_setup["compliance"]] == ["Sam Lee", "Alex Chen"]
     assert team_setup["owners"] == [] and team_setup["finished_at"]
     welcome = posts.call_args.args[3]
-    assert welcome["text"] == "👋 Welcome to gaic.now, Alex Chen!"
+    assert welcome["text"] == "👋 Welcome to iso42001ready, Alex Chen!"
 
 
 def test_people_form_needs_someone_and_keeps_an_admin(team):
@@ -1351,6 +1412,9 @@ def test_edit_a_policy_section_and_restore_it(team):
     picker = press(ai_policy(), "✏️ Edit a section")
     section = next(b for b in picker["body"] if b.get("id") == "section")
     assert len(section["choices"]) == 16
+    assert section["value"] == "" and section["placeholder"] == "Select a section"
+    again = press(picker, "Next ➡️")
+    assert "Select a section." in texts(again)
 
     form = press(picker, "Next ➡️", section="purpose")
     inputs = {b["id"]: b for b in form["body"] if "id" in b}
@@ -1361,7 +1425,7 @@ def test_edit_a_policy_section_and_restore_it(team):
 
     saved = press(
         form,
-        "Save and update 📜",
+        "Save and update",
         sec_title="2. Purpose",
         b0="Northwind Group uses **AI** responsibly.",
         b2="first item\nsecond item",
@@ -1374,8 +1438,8 @@ def test_edit_a_policy_section_and_restore_it(team):
     assert "Northwind Group uses <b>AI</b> responsibly." in page
     assert "<li>second item</li>" in page
 
-    restored = press(form, "Save and update 📜", restore="true")
-    assert "is back to the gaic.now text." in texts(restored)
+    restored = press(form, "Save and update", restore="true")
+    assert "is back to the iso42001ready text." in texts(restored)
     assert "policy_edits" in TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding
     assert TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["policy_edits"] == {}
 
@@ -1387,7 +1451,7 @@ def test_document_control_fields_are_edited_one_by_one(team):
     assert "🗂️ Policy ID" in labels and "🗂️ Review cycle" in labels
     inputs = {b["id"]: b for b in form["body"] if "id" in b}
     assert inputs["b1_0"]["value"] == "NG-GRP-POL-AI-001"
-    press(form, "Save and update 📜", b1_1="Version 1.0", restore="false")
+    press(form, "Save and update", b1_1="Version 1.0", restore="false")
     edit = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["policy_edits"]
     assert edit["document-control"]["blocks"][1][2][1] == ["Version", "Version 1.0"]
 
@@ -1513,7 +1577,7 @@ def test_organisation_name_is_marked_required(db):
 def test_people_forms_explain_how_to_add_team_members(team):
     TeamsWorkspace.objects.filter(tenant_id=TENANT).update(dashboard_channel_id="19:dash@thread")
     eleven = press(trial_started(), "⚙️ Set up your team and channels")
-    assert "Only members of the GAIC.now team are listed." in texts(eleven)
+    assert "Only members of the iso42001ready team are listed." in texts(eleven)
     assert buttons(eleven) == ["Next ➡️", "➕ Add people to the team", "🔄 Refresh list"]
     add = next(a for a in eleven["actions"] if a["title"] == "➕ Add people to the team")
     assert add["type"] == "Action.OpenUrl" and add["url"].startswith("https://teams.microsoft.com/")
@@ -1523,12 +1587,12 @@ def test_people_forms_explain_how_to_add_team_members(team):
         press(press(full_setup(), "🚀 Finish setup"), "👥 People and roles"),
         "➕ Add or change people",
     )
-    assert "Only members of the GAIC.now team are listed." in texts(form)
+    assert "Only members of the iso42001ready team are listed." in texts(form)
     assert buttons(form) == ["Save ✅", "➕ Add people to the team", "🔄 Refresh list"]
 
 
 def test_trial_card_says_what_team_setup_involves(team):
-    assert "3 short steps: people, alerts and a summary" in texts(trial_started())
+    assert "NEXT, SET UP YOUR TEAM IN 3 SHORT STEPS" in texts(trial_started())
 
 
 def test_settings_open_the_setup_screens(team):
@@ -1540,6 +1604,221 @@ def test_settings_open_the_setup_screens(team):
         "👥 People and roles",
     ]
     organisation = press(settings_card, "🏢 Organisation")
-    assert "setup · 1 of 2" in texts(organisation) and buttons(organisation) == ["Save ✅"]
+    assert "Setup 1 of 2" in texts(organisation) and buttons(organisation) == ["Save ✅"]
     assert title(press(settings_card, "👥 People and roles")) == "👥 People and roles"
     assert "Your AI policy details" in texts(press(settings_card, "📜 AI policy details"))
+
+
+# --- buttons that don't grey out the card (Action.Submit) ------------------------------
+
+
+def test_buttons_are_submit_actions_so_teams_does_not_grey_out_the_card(team):
+    for card in (onboarding.first_card(), screen_two(team), press(full_setup(), "🚀 Finish setup")):
+        types = {a["type"] for a in card["actions"]} - {"Action.OpenUrl"}
+        assert types == {"Action.Submit"}
+        assert all(a["data"]["verb"] == onboarding.VERB for a in card["actions"] if "data" in a)
+
+
+def test_a_card_that_cannot_be_updated_is_posted_again(db):
+    data = {**onboarding.first_card()["actions"][0]["data"]}
+    activity = {
+        "type": "message",
+        "id": "m-2",
+        "replyToId": "m-1",
+        "serviceUrl": SERVICE,
+        "from": {"id": "29:x", "name": "Priya Sharma"},
+        "conversation": {"id": "a:personal"},
+        "channelData": {"tenant": {"id": TENANT}},
+        "value": data,
+    }
+    with (
+        patch("apps.teams_bot.views._run_later", lambda fn, *args: fn(*args)),
+        patch("apps.teams_bot.bot_api.update", side_effect=onboarding.bot_api.BotApiError("gone")),
+        patch("apps.teams_bot.bot_api.reply") as reply,
+    ):
+        res = Client().post(URL, json.dumps(activity), content_type="application/json")
+    assert res.status_code == 200
+    card = reply.call_args.args[2]["attachments"][0]["content"]
+    assert title(card) == "Where do you build, sell or use AI?"
+
+
+def test_cards_posted_with_action_execute_still_work(db):
+    """Older cards in Teams send an adaptiveCard/action invoke: the answer is the next card."""
+    data = {**onboarding.first_card()["actions"][0]["data"]}
+    activity = {
+        "type": "invoke",
+        "name": "adaptiveCard/action",
+        "serviceUrl": SERVICE,
+        "from": {"id": "29:x", "name": "Priya Sharma"},
+        "channelData": {"tenant": {"id": TENANT}},
+        "value": {"action": {"type": "Action.Execute", "verb": onboarding.VERB, "data": data}},
+    }
+    body = Client().post(URL, json.dumps(activity), content_type="application/json").json()
+    assert body["statusCode"] == 200
+    assert title(body["value"]) == "Where do you build, sell or use AI?"
+
+
+# --- screens 1 to 10 (files/ms-teams-screens) --------------------------------------------
+
+
+def test_screen_two_fills_in_the_signed_in_email(db, no_teams_member_lookup):
+    get_user_model().objects.create(
+        email="priya@northwind.example", ms_oid="aad-1", ms_tenant_id=TENANT
+    )
+    two = screen_two(db)
+    assert value_of(two, "email") == "priya@northwind.example"
+    no_teams_member_lookup.assert_not_called()
+
+
+def test_screen_two_asks_teams_for_the_email_of_someone_never_signed_in(db, no_teams_member_lookup):
+    no_teams_member_lookup.return_value = {"userPrincipalName": "priya@contoso.com"}
+    assert value_of(screen_two(db), "email") == "priya@contoso.com"
+    no_teams_member_lookup.return_value = {}
+    assert value_of(screen_two(db), "email") == ""
+
+
+def test_setup_one_needs_every_dropdown_and_a_name_for_other(db):
+    six = press(press(screen_four(), "Accept ✓"), "🚀 Start")
+    again = press(six, "Next ➡️", org="Northwind Group")
+    assert "Select your sector." in texts(again)
+    again = press(six, "Next ➡️", org="Northwind Group", sector="other", size="lt50", hq="cn")
+    assert "Enter your sector." in texts(again)
+    seven = press(
+        six,
+        "Next ➡️",
+        org="Northwind Group",
+        sector="other",
+        sector_other="Legal services",
+        size="lt50",
+        hq="cn",
+    )
+    assert "Setup 2 of 2" in texts(seven)
+
+
+def test_setup_two_names_the_laws_and_needs_its_dropdowns(db):
+    seven = setup_two()
+    titles = [c["title"] for c in find_input(seven, "laws")["choices"]]
+    assert titles == ["EU · EU AI Act", "CN · China AI rules"]
+    again = press(seven, "Create my policy 📜", laws="cn", standards="iso42001", owner="X")
+    assert "Select who approves the policy." in texts(again)
+
+
+def test_editing_from_the_ready_policy_comes_back_to_it(team):
+    eight = policy_written()
+    picker = press(eight, "✏️ Edit a section")
+    assert title(picker) == "Which part do you want to change?"
+    form = press(picker, "Next ➡️", section="scope")
+    assert title(form) == "Edit a section"
+    saved = press(form, "Save and update", restore="false")
+    assert title(saved) == "Your AI governance policy is ready"
+    assert "is updated." in texts(saved)
+
+
+def test_long_date():
+    assert onboarding._long_date("2027-01-04") == "4 January 2027"
+
+
+# --- TeamsSignup: each screen's answers saved as it is left -----------------------------
+
+
+def signup_record():
+    return TeamsSignup.objects.get(tenant_id=TENANT)
+
+
+def test_screens_two_to_five_are_saved_one_by_one(db, no_teams_member_lookup):
+    TeamsWorkspace.objects.create(tenant_id=TENANT, team_id="team-1", status="ready")
+    no_teams_member_lookup.return_value = {"email": "priya@contoso.com"}
+    two = screen_two(db)
+    assert not TeamsSignup.objects.exists()  # screen 1 saves nothing
+
+    three = press(two, "Continue to Microsoft Teams →", regions="cn,in", agree="true")
+    signup = signup_record()
+    assert signup.step == 2 and signup.regions == ["cn", "in"]
+    assert signup.email == "priya@contoso.com" and signup.email_source == "teams"
+    assert signup.terms_accepted_at and signup.updated_by["name"] == "Priya Sharma"
+
+    four = press(three, "Add to Microsoft Teams →", plan="pro", org="Northwind Group", agree="true")
+    signup = signup_record()
+    assert (signup.step, signup.plan, signup.org) == (3, "pro", "Northwind Group")
+    assert signup.privacy_accepted_at
+
+    five = press(four, "Accept ✓")
+    signup = signup_record()
+    assert signup.step == 4 and signup.consent_accepted_at
+    assert len(signup.consented_permissions) == 4
+
+    press(five, "🚀 Start")
+    signup = signup_record()
+    assert (signup.step, signup.choice) == (5, "start") and signup.installed_at
+    assert TeamsSignup.objects.count() == 1
+
+
+def test_a_changed_email_is_saved_as_typed_and_a_bad_one_is_refused(db, no_teams_member_lookup):
+    no_teams_member_lookup.return_value = {"email": "priya@contoso.com"}
+    two = screen_two(db)
+    again = press(
+        two, "Continue to Microsoft Teams →", regions="cn", email="not-an-email", agree="true"
+    )
+    assert "Enter a valid email." in texts(again)
+    assert not TeamsSignup.objects.exists()
+    press(two, "Continue to Microsoft Teams →", regions="cn", email="me@contoso.com", agree="true")
+    assert signup_record().email_source == "typed"
+
+
+def test_screens_six_to_ten_are_saved_and_the_step_never_goes_back(team):
+    six = press(press(screen_four(), "Accept ✓"), "🚀 Start")
+    seven = press(six, "Next ➡️", org="Northwind Group", sector="financial", size="250-999", hq="cn")
+    setup = TeamsWorkspace.objects.get(tenant_id=TENANT).onboarding["setup"]
+    assert (setup["sector"], setup["size"], setup["hq"]) == ("financial", "250-999", "cn")
+    assert signup_record().step == 6 and signup_record().setup_saved_at
+
+    eight = press(
+        seven,
+        "Create my policy 📜",
+        laws="cn",
+        standards="iso42001",
+        owner="CRO",
+        approver="board",
+        iso_months="12",
+    )
+    signup = signup_record()
+    assert signup.step == 8 and signup.policy_created_at and signup.policy_ready_at
+
+    press(eight, "⭐ Compare plans")
+    assert signup_record().compare_viewed_at
+
+    form = press(press(eight, "✏️ Edit a section"), "Next ➡️", section="scope")
+    press(form, "Save and update", restore="false")
+    assert signup_record().last_policy_edit_at
+
+    ten = press(eight, "🚀 Start 14-day Pro trial")
+    signup = signup_record()
+    assert signup.step == 10 and signup.completed and signup.trial_started_at
+    first_start = signup.trial_started_at
+
+    press(ten, "← Back")  # back to screen 8: nothing goes backwards
+    press(eight, "🚀 Start 14-day Pro trial")
+    signup = signup_record()
+    assert signup.step == 10 and signup.trial_started_at == first_start
+
+
+def test_use_defaults_is_saved_as_the_choice(team):
+    press(press(screen_four(), "Accept ✓"), "⏩ Use defaults")
+    signup = signup_record()
+    assert (signup.step, signup.choice) == (8, "defaults")
+    assert signup.installed_at and signup.policy_ready_at
+
+
+def test_an_organisation_set_up_before_starts_from_its_saved_answers(db):
+    TeamsWorkspace.objects.create(
+        tenant_id=TENANT,
+        team_id="team-1",
+        status="ready",
+        onboarding={
+            "signup": {"regions": ["eu"], "plan": "pro", "email": "a@b.com", "org": "Old Co"},
+            "accepted": {"name": "A", "aad": "x", "at": "2026-12-01T10:00:00+00:00"},
+        },
+    )
+    press(press(screen_four(), "Accept ✓"), "🚀 Start")
+    signup = signup_record()
+    assert signup.step == 5 and signup.consent_accepted_at

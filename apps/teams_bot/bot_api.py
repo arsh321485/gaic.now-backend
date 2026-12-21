@@ -111,6 +111,27 @@ def reply(service_url, activity, reply_activity):
     )
 
 
+def member(service_url, conversation_id, member_id):
+    """One person in a conversation, with their email / userPrincipalName."""
+    return _connector(
+        "GET",
+        service_url,
+        f"/{quote(conversation_id, safe='')}/members/{quote(member_id, safe='')}",
+        None,
+    )
+
+
+def update(service_url, activity, message_id, new_activity):
+    """Replace a message the bot posted (in the conversation `activity` came from)."""
+    conversation_id = quote(activity["conversation"]["id"], safe="")
+    return _connector(
+        "PUT",
+        service_url,
+        f"/{conversation_id}/activities/{quote(message_id, safe='')}",
+        {**new_activity, "id": message_id, "conversation": activity.get("conversation")},
+    )
+
+
 def card_activity(card):
     return {
         "type": "message",

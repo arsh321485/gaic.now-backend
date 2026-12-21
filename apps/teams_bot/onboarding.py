@@ -1,13 +1,15 @@
 """
-gaic.now onboarding in Microsoft Teams: eight Adaptive Cards shown one after
-another in GAIC Dashboard, following the design screens in
+iso42001ready onboarding in Microsoft Teams: eight Adaptive Cards shown one after
+another in ISO42001 Dashboard, following the design screens in
 files/ms-teams-screens (1 permissions, 2 regions and plan, 3 sign-up,
 4 consent, 5 installed, 6 setup: organisation, 7 setup: policy, 8 policy
 written / Pro).
 
-The bot posts card 1. Each button is an Action.Execute (Universal Actions):
-Teams sends an `adaptiveCard/action` invoke and replaces the card with the one
-we return, so the wizard runs inside a single message. Answers so far travel
+The bot posts card 1. Each button is an Action.Submit: Teams sends the button
+data and inputs as a message, and the bot replaces the card with the next one
+(handle_submit, then an update of that message), so the wizard runs inside a
+single message. Cards posted before that used Action.Execute, which Teams sends
+as an `adaptiveCard/action` invoke (handle_action) and still works. Answers so far travel
 in the action data ("s"). They are saved on the organization's TeamsWorkspace
 (`onboarding`) when the user accepts on card 4 (sign-up), creates the policy on
 card 7 (or presses "Use defaults" on card 5) and asks for the Pro trial.
@@ -20,13 +22,18 @@ import json
 import logging
 import threading
 import uuid
-from datetime import timedelta
+from datetime import date, timedelta
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
+from django.db import IntegrityError
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from . import bot_api, documents, policy, regulations
-from .models import TeamsWorkspace
+from .models import TeamsSignup, TeamsWorkspace
 
 logger = logging.getLogger(__name__)
 
@@ -90,12 +97,14 @@ def _row(icon, title, detail, color="Default"):
 
 
 def _go(title, to, state, primary=False, keep_inputs=True, **extra):
+    # Action.Submit, not Action.Execute: Teams greys out the whole card while an
+    # Action.Execute press waits for its answer. A Submit press arrives as a message
+    # (views.bot_messages) and the next card replaces this one afterwards.
     action = {
-        "type": "Action.Execute",
+        "type": "Action.Submit",
         "title": title,
-        "verb": VERB,
         # The team member list is looked up again when needed, so cards stay small.
-        "data": {"to": to, "s": json.dumps(_portable(state)), **extra},
+        "data": {"verb": VERB, "to": to, "s": json.dumps(_portable(state)), **extra},
     }
     if primary:
         action["style"] = "positive"
@@ -108,11 +117,11 @@ def _portable(state):
     return {k: v for k, v in state.items() if k not in ("members", "notice")}
 
 
-def _forward(title, to, state):
+def _forward(title, to, state, **extra):
     """A form's main button; when editing from the summary (screen 13), it goes back there."""
     if state.get("review"):
-        return _go("Save ✅", 13, state, primary=True)
-    return _go(title, to, state, primary=True)
+        return _go("Save ✅", 13, state, primary=True, **extra)
+    return _go(title, to, state, primary=True, **extra)
 
 
 def _notice(state):
@@ -187,7 +196,7 @@ def _agree_input(text):
 
 
 def _art(name):
-    """A picture from card_art/ (drawn from files/welcome-card.html), served by views.card_art."""
+    """A picture from card_art/ (drawn from the design screens), served by views.card_art."""
     return f"{settings.BACKEND_URL}/api/v1/teams/art/{name}.png"
 
 
@@ -196,7 +205,7 @@ def _image(name, width, alt="", **extra):
 
 
 def _hero(step, title, subtitle, *below, icon=None, background="hero"):
-    """The dark gaic.now banner: logo, step bar (or "Installed"), heading, then `below`."""
+    """The dark iso42001ready banner: logo, step bar (or "Installed"), heading, then `below`."""
     heading = _text(title, size="Large", weight="Bolder", color="Light", spacing="Large")
     if icon:
         heading = {
@@ -212,11 +221,8 @@ def _hero(step, title, subtitle, *below, icon=None, background="hero"):
                 },
             ],
         }
-    progress = (
-        _image("step-done", "180px", "Installed")
-        if step == "done"
-        else _image(f"step-{step}", "180px", f"Step {step} of 5")
-    )
+    name, alt = PROGRESS[step] if step in PROGRESS else (f"step-{step}", f"Step {step} of 5")
+    progress = _image(name, "200px" if name.startswith("edit") else "180px", alt)
     return {
         "type": "Container",
         "bleed": True,
@@ -229,7 +235,7 @@ def _hero(step, title, subtitle, *below, icon=None, background="hero"):
                         "type": "Column",
                         "width": "stretch",
                         "verticalContentAlignment": "Center",
-                        "items": [_image("logo", "150px", "gaic.now")],
+                        "items": [_image("logo", "240px", "iso42001ready.com")],
                     },
                     {"type": "Column", "width": "auto", "items": [progress]},
                 ],
@@ -239,6 +245,38 @@ def _hero(step, title, subtitle, *below, icon=None, background="hero"):
             *below,
         ],
     }
+
+
+# Hero progress pictures other than "Step n of 5": (picture, alt text).
+PROGRESS = {
+    "setup-1": ("setup-1", "Setup 1 of 2"),
+    "setup-2": ("setup-2", "Setup 2 of 2"),
+    "ready": ("done-ready", "Ready"),
+    "pro": ("done-pro", "Pro trial"),
+    "compare": ("done-compare", "Compare plans"),
+    "edit-1": ("edit-1", "Edit policy, 1 of 2"),
+    "edit-2": ("edit-2", "Edit policy, 2 of 2"),
+}
+
+
+def _footer():
+    return _columns(
+        [
+            (
+                "stretch",
+                [
+                    _text(
+                        "iso42001ready · AI compliance, certification-ready",
+                        size="Small",
+                        isSubtle=True,
+                    )
+                ],
+            ),
+            ("auto", [_text("ⓘ Not legal advice", size="Small", isSubtle=True)]),
+        ],
+        separator=True,
+        spacing="Large",
+    )
 
 
 def _hero_note(text):
@@ -292,24 +330,24 @@ def _permission(icon, title, detail, allowed=True, size="40px"):
 
 
 def permissions_card(state, error=None):
-    """Screen 1: what gaic.now will be able to do (files/welcome-card.html)."""
+    """Screen 1: what iso42001ready will be able to do (files/ms-teams-screens/screen-1.html)."""
     return _card(
         [
             _hero(
                 1,
-                "What gaic.now will be able to do",
+                "What iso42001ready will be able to do",
                 "In plain words, before Microsoft Teams asks you to approve.",
                 _hero_note(PRIVACY_NOTE),
             ),
             _permission(
                 "icon-channel",
-                "Create the GAIC Dashboard channel",
+                "Create the ISO42001 Dashboard channel",
                 "Your AI compliance status in one place",
             ),
             _permission(
                 "icon-post",
                 "Post cards and reminders",
-                "In GAIC Dashboard and in direct messages to people you invite",
+                "In ISO42001 Dashboard and in direct messages to people you invite",
             ),
             _permission(
                 "icon-people",
@@ -319,7 +357,7 @@ def permissions_card(state, error=None):
             _permission(
                 "icon-private",
                 "Never reads your other messages",
-                "Only what is sent to gaic.now or pressed on its cards",
+                "Only what is sent to iso42001ready or pressed on its cards",
                 allowed=False,
             ),
             _error(error),
@@ -393,19 +431,18 @@ def _lead(text):
 
 
 def regions_plan_card(state, error=None):
-    """Screen 2: where do you build, sell or use AI? (files/ms team/regions-plan-card.html)"""
+    """Screen 2: where do you build, sell or use AI? (files/ms-teams-screens/screen-2.html)"""
     return _card(
         [
             _hero(
                 2,
                 "Where do you build, sell or use AI?",
-                "gaic.now tracks the laws for every region you pick. You can change this later.",
+                "iso42001ready tracks the laws for every region you pick. "
+                "You can change this later.",
                 _hero_note(PRIVACY_NOTE),
             ),
             _form_label("🌐 Regions"),
             _regions_input(state),
-            _form_label("Plan"),
-            _box(_plan_input(state), spacing="Small"),
             _form_label("✉️ Work email (optional, for your setup receipt)"),
             {
                 "type": "Input.Text",
@@ -416,7 +453,7 @@ def regions_plan_card(state, error=None):
             },
             _box(
                 _agree_input(
-                    "I agree to the terms and privacy notice, and I understand gaic.now "
+                    "I agree to the terms and privacy notice, and I understand iso42001ready "
                     "is not legal advice."
                 ),
                 spacing="Large",
@@ -424,19 +461,19 @@ def regions_plan_card(state, error=None):
             _error(error),
             _admin_row(),
         ],
-        [_go("Continue to Microsoft Teams →", 3, state, primary=True)],
+        [_go("Continue to Microsoft Teams →", 3, state, primary=True, form="regions")],
     )
 
 
 def signup_card(state, error=None):
-    """Screen 3: try gaic.now as your team would (files/ms team/signup-card.html)."""
+    """Screen 3: try iso42001ready as your team would (files/ms-teams-screens/screen-3.html)."""
     return _card(
         [
             _hero(
                 3,
-                "Try gaic.now as your team would",
+                "Try iso42001ready as your team would",
                 "Sign up, then press buttons in your Microsoft Teams workspace. "
-                "gaic.now never reads your messages.",
+                "iso42001ready never reads your messages.",
                 _hero_note(PRIVACY_NOTE),
             ),
             # The chat app is Microsoft Teams here, and the regions come from screen 2.
@@ -454,23 +491,23 @@ def signup_card(state, error=None):
             },
             _box(
                 _agree_input(
-                    "I agree to the terms and privacy notice. gaic.now stores only your "
+                    "I agree to the terms and privacy notice. iso42001ready stores only your "
                     "choices, user ids and the answers you give it. It never reads your messages."
                 ),
                 spacing="Large",
             ),
             _error(error),
         ],
-        [_go("Add to Microsoft Teams →", 4, state, primary=True)],
+        [_go("Add to Microsoft Teams →", 4, state, primary=True, form="signup")],
     )
 
 
 def consent_card(state, error=None):
-    """Screen 4: Teams permission screen (files/ms team/consent-card.html)."""
+    """Screen 4: Teams permission screen (files/ms-teams-screens/screen-4.html)."""
     org = state.get("org") or "your organisation"
     joining = _columns(
         [
-            ("auto", [_image("join", "128px", f"gaic.now joins {org}")]),
+            ("auto", [_image("join", "128px", f"iso42001ready joins {org}")]),
             (
                 "stretch",
                 [
@@ -491,7 +528,7 @@ def consent_card(state, error=None):
         [
             _hero(
                 4,
-                f"gaic.now is asking to join {org}",
+                f"iso42001ready is asking to join {org}",
                 "Review what it can do, then accept to add it to your team.",
                 joining,
             ),
@@ -504,7 +541,7 @@ def consent_card(state, error=None):
             ),
             _permission(
                 "icon-channel",
-                "Create the GAIC Dashboard channel",
+                "Create the ISO42001 Dashboard channel",
                 "In the team you add it to",
                 size="34px",
             ),
@@ -524,7 +561,7 @@ def consent_card(state, error=None):
                 **_permission(
                     "icon-private",
                     "It will not be able to read your channels or messages",
-                    "Only what is sent to gaic.now or pressed on its cards",
+                    "Only what is sent to iso42001ready or pressed on its cards",
                     allowed=False,
                 ),
                 "spacing": "Medium",
@@ -554,7 +591,7 @@ def _flow_step(number, title, detail):
 
 
 def installed_card(state, error=None):
-    """Screen 5: gaic.now is installed (files/ms team/installed-card.html)."""
+    """Screen 5: iso42001ready is installed (files/ms-teams-screens/screen-5.html)."""
     regions = ", ".join(REGION_NAMES[r] for r in state.get("regions", []) if r in REGION_NAMES)
     pro = state.get("plan") == "pro"
     plan_line = (
@@ -567,12 +604,21 @@ def installed_card(state, error=None):
     name = state.get("name") or "there"
     body = [
         _hero(
-            "done",
-            "gaic.now is installed",
-            f"Hi **{name}**! Answer two short forms and gaic.now writes a complete "
+            5,
+            "iso42001ready is installed",
+            f"Hi **{name}**! Answer two short forms and iso42001ready writes a complete "
             f"**AI governance policy** for your organisation in {regions or 'your regions'}, "
             "aligned to ISO/IEC 42001.",
-            _hero_note(f"📍 {regions or 'Your regions'}   ·   🛡️ ISO/IEC 42001"),
+            _columns(
+                [
+                    ("auto", [_image("pill-installed", "100px", "Installed")]),
+                    (
+                        "stretch",
+                        [_hero_note(f"📍 {regions or 'Your regions'}   ·   🛡️ ISO/IEC 42001")],
+                    ),
+                ],
+                spacing="Medium",
+            ),
             icon="party",
             background="hero-installed",
         ),
@@ -596,7 +642,7 @@ def installed_card(state, error=None):
                         _flow_step(
                             2,
                             "Get your AI policy",
-                            "gaic.now writes the complete document for you",
+                            "iso42001ready writes the complete document for you",
                         )
                     ],
                 ),
@@ -620,17 +666,7 @@ def installed_card(state, error=None):
             style="accent",
             spacing="Medium",
         ),
-        _columns(
-            [
-                (
-                    "stretch",
-                    [_text("gaic.now · Get AI Compliant Now", size="Small", isSubtle=True)],
-                ),
-                ("auto", [_text("ⓘ Not legal advice", size="Small", isSubtle=True)]),
-            ],
-            separator=True,
-            spacing="Large",
-        ),
+        _footer(),
         _error(error),
     ]
     return _card(
@@ -695,74 +731,44 @@ SETUP_DEFAULTS = {
     "tools": [],
     "other_tools": "",
 }
-PRO_FEATURES = [
-    (
-        "🤖",
-        "AI Use Case Register (Annex A), filled for you.",
-        "Owners register a system with one short form; gaic.now keeps the register live.",
-    ),
-    (
-        "⚖️",
-        "Automatic risk tiers (Section 7).",
-        "Every system is classified against each law in your regions, with the reasons shown.",
-    ),
-    (
-        "✅",
-        "Approvals that follow your RACI (Section 6).",
-        "High-risk systems go to your compliance team to approve or send back.",
-    ),
-    (
-        "🧾",
-        "Evidence and tasks (Section 8).",
-        "Each owner gets the controls to put in place, ranked by how many legal duties they close.",
-    ),
-    (
-        "🔔",
-        "Regulatory watch (Section 12).",
-        "Deadline alerts and a weekly digest when the laws in your regions change.",
-    ),
-    (
-        "📊",
-        "Board-ready reports (Section 6).",
-        "A compliance report on demand, by law, region and system, for your "
-        "twice-yearly AI risk report.",
-    ),
-    (
-        "🏅",
-        "ISO/IEC 42001 readiness (Section 13).",
-        "A live readiness score and Statement of Applicability towards certification.",
-    ),
-    ("🌍", "Multi-region operation.", "A lead, an alerts channel and a report for each region."),
-]
+# Dropdowns on the setup forms start empty ("Select ..."): the user picks them.
+PICKED_ON_FORMS = {"sector", "size", "hq", "approver", "iso_months"}
 
 
-def _with_defaults(state):
-    """Fill every setup answer the user hasn't given yet."""
+def _with_defaults(state, picks=True):
+    """Fill every setup answer the user hasn't given yet (but not the dropdowns, unless `picks`)."""
     for key, value in SETUP_DEFAULTS.items():
-        state.setdefault(key, list(value) if isinstance(value, list) else value)
+        if picks or key not in PICKED_ON_FORMS:
+            state.setdefault(key, list(value) if isinstance(value, list) else value)
     regions = state.get("regions") or ["global"]
     state["regions"] = regions
-    state.setdefault("hq", regions[0])
+    if picks:
+        state.setdefault("hq", regions[0])
     state.setdefault("laws", list(regions))
     return state
 
 
 def _form_title(text):
-    return _text(f"**gaic.now** setup · {text}", size="Small", isSubtle=True, weight="Bolder")
+    return _text(f"**iso42001ready** setup · {text}", size="Small", isSubtle=True, weight="Bolder")
 
 
-def _choice(input_id, choices, value, multi=False, style="compact", placeholder=None):
+def _choice(
+    input_id, choices, value, multi=False, style="compact", placeholder=None, required=None
+):
+    """A choice set; `required` is the message Teams shows when nothing is picked."""
     choice_set = {
         "type": "Input.ChoiceSet",
         "id": input_id,
         "style": style,
-        "value": ",".join(value) if multi else value,
+        "value": ",".join(value) if multi else (value or ""),
         "choices": [{"title": title, "value": val} for val, title in choices],
     }
     if multi:
         choice_set["isMultiSelect"] = True
     if placeholder:
         choice_set["placeholder"] = placeholder
+    if required:
+        choice_set.update(isRequired=True, errorMessage=required)
     return choice_set
 
 
@@ -779,19 +785,45 @@ def _field(input_id, value, multiline=False, placeholder=None, max_length=200):
     return field
 
 
+def _side_by_side(*pairs):
+    """Form fields two to a row (the design's grid): each pair is (label, input)."""
+    return _columns(
+        [("stretch", [_form_label(label), field]) for label, field in pairs],
+        spacing="Small",
+    )
+
+
+def _group(icon, title, detail):
+    """A titled part of a long form, with its icon (screen 7)."""
+    return _columns(
+        [
+            ("auto", [_image(icon, "30px")]),
+            (
+                "stretch",
+                [
+                    _text(title, weight="Bolder", size="Medium"),
+                    _text(detail, size="Small", isSubtle=True, spacing="None"),
+                ],
+            ),
+        ],
+        separator=True,
+        spacing="ExtraLarge",
+    )
+
+
 def organisation_card(state, error=None):
-    """Screen 6: setup 1 of 2, about the organisation."""
-    _with_defaults(state)
+    """Screen 6: setup 1 of 2, the organisation (files/ms-teams-screens/screen-6.html)."""
+    _with_defaults(state, picks=False)
     region_choices = [(code, label) for code, label in REGION_FLAGS.items()]
     return _card(
         [
-            _form_title("1 of 2"),
-            _text(
-                "🏢 Tell gaic.now about your organisation. Everything is pre-filled; "
-                "change what is wrong.",
-                spacing="Small",
+            _hero(
+                "setup-1",
+                "Tell iso42001ready about your organisation",
+                "Select your sector, size and headquarters.",
+                _hero_note(PRIVACY_NOTE),
             ),
-            _label("🏢 Organisation name (required)"),
+            _form_label("🏢 Organisation name (required)"),
             {
                 **_field(
                     "org", state.get("org", ""), placeholder="Your organisation", max_length=60
@@ -799,60 +831,122 @@ def organisation_card(state, error=None):
                 "isRequired": True,
                 "errorMessage": "Enter your organisation name.",
             },
-            _label("🏭 Sector"),
-            _choice("sector", SECTORS, state["sector"]),
-            _label("👥 Size"),
-            _choice("size", SIZES, state["size"]),
-            _label("📍 Headquarters"),
-            _choice("hq", region_choices, state["hq"]),
-            _label("🌍 Where do you build, sell or use AI?"),
+            _side_by_side(
+                (
+                    "🏭 Sector (required)",
+                    _choice(
+                        "sector",
+                        SECTORS,
+                        state.get("sector"),
+                        placeholder="Select sector",
+                        required="Select your sector.",
+                    ),
+                ),
+                (
+                    "👥 Size (required)",
+                    _choice(
+                        "size",
+                        SIZES,
+                        state.get("size"),
+                        placeholder="Select size",
+                        required="Select your size.",
+                    ),
+                ),
+            ),
+            _form_label("✏️ Your sector (required if you picked Other)"),
+            _field(
+                "sector_other",
+                state.get("sector_other", ""),
+                placeholder="e.g. Legal services",
+                max_length=60,
+            ),
+            _form_label("📍 Headquarters (required)"),
             _choice(
-                "regions",
+                "hq",
                 region_choices,
-                state["regions"],
-                multi=True,
-                placeholder="Pick one or more regions",
+                state.get("hq"),
+                placeholder="Select headquarters",
+                required="Select your headquarters.",
             ),
             _error(error),
         ],
-        [_forward("Next ➡️", 7, state)],
+        [_forward("Next ➡️", 7, state, form="organisation")],
     )
 
 
-def policy_card(state, error=None):
-    """Screen 7: setup 2 of 2, what the AI policy covers."""
-    _with_defaults(state)
-    where = ", ".join(REGION_FLAGS[r] for r in state["regions"] if r in REGION_FLAGS)
+def _laws_title(code, short, name):
+    """A region's laws by name, as on screen 7 ("KSA · SDAIA RAI Policy (draft)")."""
     laws = [
-        (code, f"{short} · {name} AI rules")
+        law["name"] + (" (draft)" if law["status"] == "draft" else "")
+        for law in regulations.laws_for([code])
+    ]
+    return f"{short} · {', '.join(laws) if laws else f'{name} AI rules'}"
+
+
+def policy_card(state, error=None):
+    """Screen 7: setup 2 of 2, what the AI policy covers (files/ms-teams-screens/screen-7.html)."""
+    _with_defaults(state, picks=False)
+    where = ", ".join(REGION_NAMES[r] for r in state["regions"] if r in REGION_NAMES)
+    laws = [
+        (code, _laws_title(code, short, name))
         for code, short, _, name in REGIONS
         if code in state["regions"]
     ]
     return _card(
         [
-            _form_title("2 of 2"),
-            _text(
-                f"📚 Pick what your AI policy covers in {where}, then check the policy details "
-                "below. Everything is pre-filled; press **Create my policy** when it looks right.",
-                spacing="Small",
+            _hero(
+                "setup-2",
+                "Pick what your AI policy covers",
+                f"In {where}. Select who approves the policy and your ISO time frame, then "
+                "check the rest.",
+                _hero_note(PRIVACY_NOTE),
             ),
-            _label("⚖️ Regional laws and regulations"),
+            _group(
+                "icon-scale",
+                "What the policy covers",
+                "Laws for your regions and the standards to follow",
+            ),
+            _form_label("⚖️ Regional laws and regulations"),
             _choice("laws", laws, state["laws"], multi=True, style="expanded"),
-            _label("🧭 Standards and frameworks"),
+            _form_label("🧭 Standards and frameworks"),
             _choice("standards", STANDARDS, state["standards"], multi=True, style="expanded"),
-            _label("👤 Policy owner (role or name and role)"),
-            _field("owner", state["owner"]),
-            _label("🏛️ Who approves the policy and owns AI risk?"),
-            _choice("approver", APPROVERS, state["approver"]),
-            _label("📊 Where the AI risk report goes twice a year"),
-            _field("report_to", state["report_to"]),
-            _label("🪑 Chair of the AI Governance Committee"),
-            _field("chair", state["chair"]),
-            _label("📅 Effective date"),
-            _field("effective", state["effective"]),
-            _label("🏅 Align with ISO/IEC 42001 within"),
-            _choice("iso_months", [(m, f"{m} months") for m in ISO_MONTHS], state["iso_months"]),
-            _label("🏢 Subsidiaries or legal entities (one per line: name, country, what it does)"),
+            _group("icon-doc", "Policy details", "Who owns, approves and receives the policy"),
+            _side_by_side(
+                ("👤 Policy owner (role or name and role)", _field("owner", state["owner"])),
+                (
+                    "🏛️ Who approves the policy and owns AI risk? (required)",
+                    _choice(
+                        "approver",
+                        APPROVERS,
+                        state.get("approver"),
+                        placeholder="Select who approves",
+                        required="Select who approves the policy.",
+                    ),
+                ),
+            ),
+            _side_by_side(
+                (
+                    "📊 Where the AI risk report goes twice a year",
+                    _field("report_to", state["report_to"]),
+                ),
+                ("🪑 Chair of the AI Governance Committee", _field("chair", state["chair"])),
+            ),
+            _side_by_side(
+                ("📅 Effective date", _field("effective", state["effective"])),
+                (
+                    "🏅 Align with ISO/IEC 42001 within (required)",
+                    _choice(
+                        "iso_months",
+                        [(m, f"{m} months") for m in ISO_MONTHS],
+                        state.get("iso_months"),
+                        placeholder="Select a time frame",
+                        required="Select your ISO/IEC 42001 time frame.",
+                    ),
+                ),
+            ),
+            _form_label(
+                "🏢 Subsidiaries or legal entities (one per line: name, country, what it does)"
+            ),
             _field(
                 "entities",
                 state["entities"],
@@ -860,106 +954,143 @@ def policy_card(state, error=None):
                 placeholder="Acme Arabia, Saudi Arabia, manufacturing of switchgear",
                 max_length=2000,
             ),
-            _label("🧰 AI tools you have approved (they go in the Approved AI Tools List)"),
+            _group("icon-tools", "Approved AI tools", "They go in the Approved AI Tools List"),
+            _form_label("🧰 AI tools you have approved"),
             _choice("tools", AI_TOOLS, state["tools"], multi=True, style="expanded"),
-            _label("➕ Other approved AI tools (comma separated)"),
-            _field("other_tools", state["other_tools"], max_length=500),
+            _form_label("➕ Other approved AI tools (comma separated)"),
+            _field(
+                "other_tools",
+                state["other_tools"],
+                placeholder="e.g. Perplexity Enterprise, Midjourney",
+                max_length=500,
+            ),
             _error(error),
         ],
-        [_forward("Create my policy 📜", 8, state)],
+        [_forward("Create my policy 📜", 8, state, form="policy")],
+    )
+
+
+def _link_row(title, detail, action):
+    """A shaded row that is itself the button (screen 8)."""
+    return _box(
+        _columns(
+            [
+                (
+                    "stretch",
+                    [
+                        _text(f"**{title}**", size="Small"),
+                        _text(detail, size="Small", isSubtle=True, spacing="None"),
+                    ],
+                ),
+                ("auto", [_text("›", size="Large", isSubtle=True)]),
+            ]
+        ),
+        selectAction=action,
+        spacing="Small",
     )
 
 
 def policy_written_card(state, error=None):
-    """Screen 8: the policy is written; what Pro adds."""
+    """Screen 8: the AI governance policy is ready (files/ms-teams-screens/screen-8.html)."""
+    _with_defaults(state)
+    tenant = state.get("tenant", "")
     org = state.get("org") or "your organisation"
+    where = (
+        ", ".join(REGION_NAMES[r].split(" ", 1)[1] for r in _org_regions(state)) or "your regions"
+    )
+    approved = _saved(state).get("policy_approved")
+    status = f"Approved by {approved['approver']}" if approved else "Draft for approval"
+    policy_url = documents.url_for(tenant, "policy")
+    parts = []
+    for section in _policy(state):
+        number, name = policy.number_and_name(section)
+        parts.append(
+            _text(
+                f"[{number} {name}]({policy_url}#{section['id']})",
+                size="Small",
+                spacing="Small",
+            )
+        )
+        parts.append(
+            _text(f"ISO 42001 {section['iso']}", size="Small", isSubtle=True, spacing="None")
+        )
     body = [
-        {
-            "type": "Container",
-            "style": "emphasis",
-            "bleed": True,
-            "items": [_text("**gaic.now**", size="Medium", color="Accent")],
-        },
-        {
-            "type": "ColumnSet",
-            "spacing": "Large",
-            "columns": [
-                {"type": "Column", "width": "auto", "items": [_text("⭐", size="ExtraLarge")]},
-                {
-                    "type": "Column",
-                    "width": "stretch",
-                    "verticalContentAlignment": "Center",
-                    "items": [_title("Your policy is written. Pro makes it happen.")],
-                },
-            ],
-        },
-        _text(
-            f"Your new policy asks {org} to register every AI system, classify its risk, get "
-            "approvals, keep evidence and report to leadership. gaic.now Pro does all of that "
-            "for you, right here in chat.",
+        _hero(
+            "ready",
+            "Your AI governance policy is ready",
+            f"Written for **{org}** in {where}, and mapped to ISO/IEC 42001.",
+        ),
+        _notice(state),
+        _box(
+            _columns(
+                [
+                    ("auto", [_image("icon-doc", "40px")]),
+                    (
+                        "stretch",
+                        [
+                            _text("**AI Governance Policy**"),
+                            _text(
+                                f"13 sections and 3 annexes · {status}",
+                                size="Small",
+                                isSubtle=True,
+                                spacing="None",
+                            ),
+                        ],
+                    ),
+                ]
+            ),
             spacing="Medium",
         ),
-        _text("What Pro adds", weight="Bolder", spacing="Medium"),
-    ]
-    for number, (icon, title, detail) in enumerate(PRO_FEATURES, start=1):
-        body.append(
+        {
+            "type": "ActionSet",
+            "actions": [
+                {
+                    **documents.open_action("📄 Open the policy", tenant, "policy"),
+                    "style": "positive",
+                },
+                documents.open_action("📝 Download Word", tenant, "policy-docx"),
+            ],
+        },
+        _link_row(
+            "See what is inside",
+            "All 16 parts, with their ISO 42001 clauses",
+            {"type": "Action.ToggleVisibility", "targetElements": ["policy-parts"]},
+        ),
+        {"type": "Container", "id": "policy-parts", "isVisible": False, "items": parts},
+        _link_row(
+            "Edit a section",
+            "Change the wording of any part",
+            _go("✏️ Edit a section", 36, state, keep_inputs=False),
+        ),
+        _link_row(
+            "Change policy details",
+            "Owner, approver, laws and approved AI tools",
+            _go("⚙️ Change policy details", 7, state, keep_inputs=False),
+        ),
+        _box(
+            _text("**Pro makes your policy happen**"),
+            _text(
+                "It runs the AI register, risk tiers, approvals, evidence, alerts and reports "
+                "your policy asks for, right here in chat. No card details needed.",
+                size="Small",
+                spacing="Small",
+            ),
             {
-                "type": "ColumnSet",
-                "spacing": "Small",
-                "columns": [
-                    {
-                        "type": "Column",
-                        "width": "auto",
-                        "items": [_text(f"**{number}**", color="Accent")],
-                    },
-                    {
-                        "type": "Column",
-                        "width": "stretch",
-                        "items": [_text(f"{icon} **{title}** {detail}")],
-                    },
+                "type": "ActionSet",
+                "actions": [
+                    _go(
+                        "🚀 Start 14-day Pro trial", "trial", state, primary=True, keep_inputs=False
+                    ),
+                    _go("⭐ Compare plans", 9, state, keep_inputs=False),
                 ],
-            }
-        )
-    body += [
-        {
-            "type": "Container",
-            "style": "accent",
-            "spacing": "Medium",
-            "items": [
-                _text(
-                    "No card details needed for the trial. Your policy and answers carry over.",
-                    size="Small",
-                )
-            ],
-        },
-        {
-            "type": "ColumnSet",
-            "spacing": "Large",
-            "separator": True,
-            "columns": [
-                {
-                    "type": "Column",
-                    "width": "stretch",
-                    "items": [
-                        _text("gaic.now · Get AI Compliant Now", size="Small", isSubtle=True)
-                    ],
-                },
-                {
-                    "type": "Column",
-                    "width": "auto",
-                    "items": [_text("Not legal advice", size="Small", isSubtle=True)],
-                },
-            ],
-        },
+            },
+            style="accent",
+            spacing="Large",
+        ),
+        _error(error),
+        _text("ⓘ Not legal advice", size="Small", isSubtle=True, separator=True, spacing="Large"),
     ]
-    body.append(_error(error))
-    return _card(
-        body,
-        [
-            _go("🚀 Start 14-day Pro trial", "trial", state, primary=True, keep_inputs=False),
-            _go("⭐ Compare plans", 9, state, keep_inputs=False),
-        ],
-    )
+    return _card(body, [])
 
 
 # --- Pro trial and team setup (screens 9 to 14) -----------------------------------------
@@ -994,12 +1125,12 @@ TEAM_DEFAULTS = {
 # Region starter checklists (control panel, region briefing) live with the library.
 CHECKLISTS = regulations.FIRST_STEPS
 # Buttons for features that are not built yet: pressing one shows a note.
-COMING_SOON_NOTE = "🚧 {feature} is coming in a later gaic.now update."
+COMING_SOON_NOTE = "🚧 {feature} is coming in a later iso42001ready update."
 
 
 def _team_members(state):
     """
-    {AAD user id: display name} for the organisation's GAIC.now team, from Graph
+    {AAD user id: display name} for the organisation's iso42001ready team, from Graph
     with the app's RSC grant (TeamMember.Read.Group). Cached in the card state.
     """
     if "members" in state:
@@ -1033,6 +1164,15 @@ def _with_team_defaults(state):
     return state
 
 
+def _long_date(iso_date):
+    """2027-01-04 -> 4 January 2027."""
+    try:
+        day = date.fromisoformat(iso_date)
+    except ValueError:
+        return iso_date
+    return f"{day.day} {day:%B %Y}"
+
+
 def _trial_until(state):
     return (
         state.get("trial_ends") or (timezone.localdate() + timedelta(days=TRIAL_DAYS)).isoformat()
@@ -1044,7 +1184,7 @@ def _soon(title, screen, state):
 
 
 def _plain_card(body, actions, error=None, state=None):
-    """Body text cards (screens 9, 10, 13) share the gaic.now footer."""
+    """Body text cards (screens 9, 10, 13) share the iso42001ready footer."""
     footer = {
         "type": "ColumnSet",
         "spacing": "Large",
@@ -1053,7 +1193,13 @@ def _plain_card(body, actions, error=None, state=None):
             {
                 "type": "Column",
                 "width": "stretch",
-                "items": [_text("gaic.now · Get AI Compliant Now", size="Small", isSubtle=True)],
+                "items": [
+                    _text(
+                        "iso42001ready · AI compliance, certification-ready",
+                        size="Small",
+                        isSubtle=True,
+                    )
+                ],
             },
             {
                 "type": "Column",
@@ -1065,68 +1211,146 @@ def _plain_card(body, actions, error=None, state=None):
     return _card([*body, _notice(state or {}), _error(error), footer], actions)
 
 
-def compare_plans_card(state, error=None):
-    """Screen 9: what Pro adds, from Compare plans."""
-    features = "\n".join(
-        [
-            "🤖 AI system register mapped to every law in your regions",
-            "🏅 ISO/IEC 42001 certification readiness and Statement of Applicability",
-            "📊 Compliance report on demand, by law, region and system",
-            "👀 Reviews, tasks, evidence and reminders for your whole team",
-            "🌍 Multi-region operation with region leads and region reports",
-        ]
+PLAN_ROWS = [
+    ("📜", "Your tailored AI policy", "A complete AI governance policy for your regions", True),
+    ("🤖", "AI system register", "Mapped to every law in your regions", False),
+    (
+        "🏅",
+        "ISO/IEC 42001 certification readiness",
+        "With your Statement of Applicability",
+        False,
+    ),
+    ("📊", "Compliance report on demand", "By law, region and system", False),
+    ("👀", "Reviews, tasks, evidence and reminders", "For your whole team", False),
+    ("🌍", "Multi-region operation", "With region leads and region reports", False),
+]
+
+
+def _plan_row(cells, **extra):
+    """What you get | Free | Pro."""
+    return _columns(
+        [("stretch", cells[0]), ("auto", cells[1]), ("auto", cells[2])], spacing="Small", **extra
     )
-    return _plain_card(
+
+
+def compare_plans_card(state, error=None):
+    """Screen 9: Free and Pro side by side (files/ms-teams-screens/screen-9.html)."""
+    included = _text("✓ Included", size="Small", color="Good", weight="Bolder")
+    rows = [
+        _plan_row(
+            [
+                [_text("WHAT YOU GET", size="Small", weight="Bolder", isSubtle=True)],
+                [
+                    _image("badge-free", "48px", "Free"),
+                    _text("Your plan", size="Small", isSubtle=True, spacing="None"),
+                ],
+                [
+                    _image("badge-pro", "86px", "Pro trial"),
+                    _text("14-day trial", size="Small", isSubtle=True, spacing="None"),
+                ],
+            ],
+        )
+    ]
+    for icon, name, detail, free in PLAN_ROWS:
+        rows.append(
+            _plan_row(
+                [
+                    [
+                        _text(f"{icon} **{name}**", size="Small"),
+                        _text(detail, size="Small", isSubtle=True, spacing="None"),
+                    ],
+                    [included if free else _text("– Not included", size="Small", isSubtle=True)],
+                    [included],
+                ],
+                separator=True,
+            )
+        )
+    return _card(
         [
-            _text(
-                "⭐ **Compliance tracking is part of gaic.now Pro.** "
-                "Your free plan includes your tailored AI policy."
+            _hero(
+                "compare",
+                "Compliance tracking is part of iso42001ready Pro",
+                "Your free plan includes your tailored AI policy.",
+                icon="party-star",
             ),
-            _text(features, spacing="Medium"),
+            *rows,
             _text(
-                "Only an admin can start the trial. No card details needed for the trial.",
+                "Only an admin can start the trial. No card details needed.",
                 size="Small",
                 isSubtle=True,
                 spacing="Medium",
             ),
+            _notice(state),
+            _error(error),
+            _footer(),
         ],
         [
-            _go("🚀 Start 14-day Pro trial", "trial", state, primary=True, keep_inputs=False),
             _go("📜 My AI policy", 8, state, keep_inputs=False),
+            _go("🚀 Start 14-day Pro trial", "trial", state, primary=True, keep_inputs=False),
         ],
-        error,
-        state,
+    )
+
+
+def _next_step(number, name, detail):
+    return _box(
+        _columns(
+            [
+                ("auto", [_image(f"next-{number}", "26px", str(number))]),
+                (
+                    "stretch",
+                    [
+                        _text(f"**{name}**", size="Small"),
+                        _text(detail, size="Small", isSubtle=True, spacing="None"),
+                    ],
+                ),
+            ]
+        )
     )
 
 
 def trial_started_card(state, error=None):
-    """Screen 10: the Pro trial has started."""
-    return _plain_card(
+    """Screen 10: the Pro trial has started (files/ms team/trial-started-card.html)."""
+    steps = [
+        (1, "People", "Your compliance team"),
+        (2, "Alerts", "Where alerts go"),
+        (3, "Summary", "Check and finish"),
+    ]
+    return _card(
         [
-            _text(
-                f"⭐ **Your 14-day Pro trial has started** (until {_trial_until(state)}). "
-                "Everything is unlocked for your whole team."
+            _hero(
+                "pro",
+                "Your 14-day Pro trial has started",
+                f"Your trial runs until **{_long_date(_trial_until(state))}**.",
+                icon="party-star",
             ),
-            _text(
-                "Next, set up your team in 3 short steps: people, alerts and a summary.",
-                isSubtle=True,
-                spacing="Small",
+            _box(
+                _columns(
+                    [
+                        ("auto", [_image("icon-unlock", "34px")]),
+                        ("stretch", [_text("**Everything is unlocked** for your whole team.")]),
+                    ]
+                ),
+                style="good",
+                spacing="Medium",
             ),
+            _lead("Next, set up your team in 3 short steps"),
+            _columns([("stretch", [_next_step(*step)]) for step in steps], spacing="Small"),
+            _notice(state),
+            _error(error),
+            _footer(),
         ],
         [
             _go("⚙️ Set up your team and channels", 11, state, primary=True, keep_inputs=False),
             _go("➕ Register AI system", 19, state, keep_inputs=False),
             _go("🏅 ISO 42001 readiness", 26, state, keep_inputs=False),
         ],
-        error,
-        state,
     )
 
 
 def _members_note():
     return _text(
-        "Only members of the GAIC.now team are listed. To add someone, open the team, add them "
-        "as a member, then press 🔄 Refresh list.",
+        "Only members of the iso42001ready team are listed. To add someone, open the team, "
+        "add them as a member, then press 🔄 Refresh list.",
         size="Small",
         isSubtle=True,
         spacing="Small",
@@ -1134,7 +1358,7 @@ def _members_note():
 
 
 def _member_buttons(state, screen):
-    """Open the GAIC.now team (to add members) and list the members again."""
+    """Open the iso42001ready team (to add members) and list the members again."""
     workspace = TeamsWorkspace.objects.filter(tenant_id=state.get("tenant", "")).first()
     buttons = [_go("🔄 Refresh list", screen, state, keep_inputs=False)]
     link = workspace.teams_link() if workspace else ""
@@ -1168,7 +1392,7 @@ def people_card(state, error=None):
             _choice(key, choices, state[key], multi=True, placeholder="Pick people"),
         ]
     body += [
-        _label("🔓 Everyone else who opens gaic.now is a…"),
+        _label("🔓 Everyone else who opens iso42001ready is a…"),
         _choice("default_role", ROLES, state["default_role"]),
         _error(error),
     ]
@@ -1181,7 +1405,7 @@ def alerts_card(state, error=None):
     return _card(
         [
             _form_title("4 of 4"),
-            _text("🔔 How should gaic.now keep you posted?", spacing="Small"),
+            _text("🔔 How should iso42001ready keep you posted?", spacing="Small"),
             _label("⏰ Remind us before key legal dates"),
             _choice("reminders", REMINDERS, state["reminders"], multi=True, style="expanded"),
             _label("🗞️ Weekly digest in the governance channel"),
@@ -1253,7 +1477,7 @@ def summary_card(state, error=None):
             ],
         },
         _text(
-            "Finishing saves your setup and opens your gaic.now control panel. Welcome cards "
+            "Finishing saves your setup and opens your iso42001ready control panel. Welcome cards "
             "for the people above and reminders are sent once those features are switched on.",
             size="Small",
             isSubtle=True,
@@ -1306,7 +1530,7 @@ def control_panel_card(state, error=None):
                         {
                             "type": "Column",
                             "width": "stretch",
-                            "items": [_text("**gaic.now**", size="Medium", color="Accent")],
+                            "items": [_text("**iso42001ready**", size="Medium", color="Accent")],
                         },
                         {
                             "type": "Column",
@@ -1373,7 +1597,11 @@ def control_panel_card(state, error=None):
                     "type": "Column",
                     "width": "stretch",
                     "items": [
-                        _text("gaic.now · Get AI Compliant Now", size="Small", isSubtle=True)
+                        _text(
+                            "iso42001ready · AI compliance, certification-ready",
+                            size="Small",
+                            isSubtle=True,
+                        )
                     ],
                 },
                 {
@@ -1408,7 +1636,7 @@ def control_panel_card(state, error=None):
 
 
 # --- welcome posts when setup finishes (screens 15 to 17) -------------------------------
-# Posted as separate messages in GAIC Dashboard (the design's Governance, Alerts and
+# Posted as separate messages in ISO42001 Dashboard (the design's Governance, Alerts and
 # Reports channels are not created).
 
 
@@ -1417,7 +1645,7 @@ def governance_welcome_card(state, error=None):
     steps = "\n\n".join(
         [
             "1️⃣ Press **➕ Register AI system** and answer a few questions",
-            "2️⃣ gaic.now maps it to every applicable AI law and risk tier",
+            "2️⃣ iso42001ready maps it to every applicable AI law and risk tier",
             "3️⃣ Press **🧾 Record evidence** to attach proof",
             "4️⃣ Anyone with access presses **📊 Compliance report** for the latest picture",
         ]
@@ -1435,7 +1663,9 @@ def governance_welcome_card(state, error=None):
                             {
                                 "type": "Column",
                                 "width": "stretch",
-                                "items": [_text("**gaic.now**", size="Medium", color="Accent")],
+                                "items": [
+                                    _text("**iso42001ready**", size="Medium", color="Accent")
+                                ],
                             },
                             {
                                 "type": "Column",
@@ -1483,7 +1713,7 @@ def reports_welcome_card(state, error=None):
         [
             _text(
                 "📊 Compliance reports land here. Press **📊 Compliance report** on any "
-                "gaic.now message for an up-to-date one."
+                "iso42001ready message for an up-to-date one."
             ),
             _notice(state),
             _error(error),
@@ -1496,10 +1726,10 @@ WELCOME_SCREENS = (15, 16, 17)
 
 
 def _post_welcome_cards(service_url, tenant_id, state):
-    """Post screens 15-17 to GAIC Dashboard, once per organisation (first Finish setup)."""
+    """Post screens 15-17 to ISO42001 Dashboard, once per organisation (first Finish setup)."""
     workspace = TeamsWorkspace.objects.filter(tenant_id=tenant_id).first()
     if not (workspace and workspace.dashboard_channel_id and service_url):
-        logger.warning("No GAIC Dashboard to post welcome cards to for %s", tenant_id)
+        logger.warning("No ISO42001 Dashboard to post welcome cards to for %s", tenant_id)
         return
     if workspace.onboarding.get("welcome_posted_at"):
         return
@@ -1547,7 +1777,7 @@ def _header(state, right=""):
                     {
                         "type": "Column",
                         "width": "stretch",
-                        "items": [_text("**gaic.now**", size="Medium", color="Accent")],
+                        "items": [_text("**iso42001ready**", size="Medium", color="Accent")],
                     },
                     {
                         "type": "Column",
@@ -1572,7 +1802,7 @@ def _missing_regions_note(regions):
         return None
     names = ", ".join(_region_label(r)[1] for r in missing)
     return _text(
-        f"📥 Laws for {names} are being added to the gaic.now library.",
+        f"📥 Laws for {names} are being added to the iso42001ready library.",
         isSubtle=True,
         size="Small",
         spacing="Medium",
@@ -1588,7 +1818,7 @@ def region_briefing_card(state, error=None):
         _header(state),
         _title("What applies where you operate"),
         _text(
-            f"gaic.now tracks {len(laws)} law{'s' if len(laws) != 1 else ''} across "
+            f"iso42001ready tracks {len(laws)} law{'s' if len(laws) != 1 else ''} across "
             f"{len(covered)} region{'s' if len(covered) != 1 else ''}, and what to do first.",
             isSubtle=True,
             spacing="Small",
@@ -1667,7 +1897,7 @@ def _law_flag(law):
 
 
 def regulation_library_card(state, error=None):
-    """Screen 28: every law in the gaic.now library."""
+    """Screen 28: every law in the iso42001ready library."""
     laws = regulations.REGULATIONS
     lines = [
         f"{regulations.STATUS[law['status']][0]} **{law['name']}** – "
@@ -2052,7 +2282,7 @@ def system_assessment_card(state, error=None):
     if missing:
         body.append(
             _text(
-                f"📥 Laws for {', '.join(missing)} are being added to the gaic.now library.",
+                f"📥 Laws for {', '.join(missing)} are being added to the iso42001ready library.",
                 isSubtle=True,
                 size="Small",
                 spacing="Medium",
@@ -2900,7 +3130,7 @@ def _roles_body(state, team_setup):
         ]
     body.append(
         _text(
-            f"Everyone else who uses gaic.now gets the **{team_setup['default_role']}** role.",
+            f"Everyone else who uses iso42001ready gets the **{team_setup['default_role']}** role.",
             size="Small",
             isSubtle=True,
             spacing="Large",
@@ -2921,8 +3151,8 @@ def settings_card(state, error=None):
     body = [
         _header(state),
         _title("⚙️ Settings"),
-        _text("Change what you set up for gaic.now.", isSubtle=True, spacing="Small"),
-        _row("🏢", "Organisation", "Name, sector, size, headquarters and regions"),
+        _text("Change what you set up for iso42001ready.", isSubtle=True, spacing="Small"),
+        _row("🏢", "Organisation", "Name, sector, size and headquarters"),
         _row("📜", "AI policy details", "Owner, approver, ISO/IEC 42001 target, approved tools"),
         _row("🔔", "Alerts and digest", "Deadline reminders, weekly digest day, privacy"),
         _row("👥", "People and roles", "Who is admin, compliance, contributor or viewer"),
@@ -2954,7 +3184,7 @@ def people_form_card(state, error=None):
         [
             _form_title("People"),
             _text(
-                "👥 Pick people and the role they should have. gaic.now adds them to the "
+                "👥 Pick people and the role they should have. iso42001ready adds them to the "
                 "right channels.",
                 spacing="Small",
             ),
@@ -3027,7 +3257,7 @@ def _save_people(tenant_id, state, service_url):
 
 
 def _welcome_people(service_url, tenant_id, names):
-    """Greet people given a role, in GAIC Dashboard."""
+    """Greet people given a role, in ISO42001 Dashboard."""
     workspace = TeamsWorkspace.objects.filter(tenant_id=tenant_id).first()
     if not (workspace and workspace.dashboard_channel_id and service_url):
         return
@@ -3036,7 +3266,7 @@ def _welcome_people(service_url, tenant_id, names):
             service_url,
             tenant_id,
             workspace.dashboard_channel_id,
-            {"type": "message", "text": f"👋 Welcome to gaic.now, {', '.join(names)}!"},
+            {"type": "message", "text": f"👋 Welcome to iso42001ready, {', '.join(names)}!"},
         )
     except Exception:
         logger.exception("Welcome message failed for %s", tenant_id)
@@ -3192,22 +3422,27 @@ def ai_policy_card(state, error=None):
 
 
 def policy_edit_card(state, error=None):
-    """Screen 36: pick the part of the policy to change."""
+    """Screen 36 (design 8a): pick the part of the policy to change."""
     sections = _policy(state)
-    choices = [(s["id"], s["title"]) for s in sections]
+    choices = [(s["id"], " ".join(policy.number_and_name(s))) for s in sections]
     return _card(
         [
-            _form_title("Edit your AI policy"),
-            _text(
-                "✏️ Pick the part of your policy to change. You can edit every section, "
-                "including document control, scope and governance roles.",
-                spacing="Small",
+            _hero(
+                "edit-1",
+                "Which part do you want to change?",
+                "You can edit all 13 sections and 3 annexes.",
             ),
-            _label("📑 Section"),
-            _choice("section", choices, state.get("section") or sections[0]["id"]),
+            _form_label("📑 Section (required)"),
+            _choice(
+                "section",
+                choices,
+                state.get("section"),
+                placeholder="Select a section",
+                required="Select a section.",
+            ),
             _error(error),
         ],
-        [_go("Next ➡️", 37, state, primary=True)],
+        [_go("Next ➡️", 37, state, primary=True, form="section")],
     )
 
 
@@ -3240,11 +3475,12 @@ def policy_section_card(state, error=None):
     section = _section(state)
     state["section"] = section["id"]
     body = [
-        _form_title("Edit your AI policy"),
+        _hero("edit-2", "Edit a section", "Change any text below, then save."),
         _text(
-            f"✏️ **{section['title']}**. Change any text below; the policy is rewritten as "
-            "soon as you save. Use **double asterisks** for bold.",
-            spacing="Small",
+            f"✏️ **{section['title']}**. The policy is rewritten as soon as you save. "
+            "Use **double asterisks** for bold.",
+            size="Small",
+            spacing="Medium",
         ),
         _label("🔤 Section title"),
         _field("sec_title", section["title"], max_length=200),
@@ -3255,7 +3491,7 @@ def policy_section_card(state, error=None):
         {
             "type": "Input.Toggle",
             "id": "restore",
-            "title": "↩️ Restore this section to the gaic.now text",
+            "title": "↩️ Restore this section to the iso42001ready text",
             "value": "false",
             "valueOn": "true",
             "valueOff": "false",
@@ -3263,7 +3499,7 @@ def policy_section_card(state, error=None):
         },
         _error(error),
     ]
-    return _card(body, [_go("Save and update 📜", "policy_save", state, primary=True)])
+    return _card(body, [_go("Save and update", "policy_save", state, primary=True)])
 
 
 def _edited_blocks(section, data):
@@ -3300,7 +3536,7 @@ def _save_policy_section(tenant_id, state, data):
     edits = dict(_saved(state).get("policy_edits") or {})
     if data.get("restore") == "true":
         edits.pop(section["id"], None)
-        state["notice"] = f"↩️ {section['title']} is back to the gaic.now text."
+        state["notice"] = f"↩️ {section['title']} is back to the iso42001ready text."
     else:
         title_text = str(data.get("sec_title", section["title"])).strip()[:200]
         edits[section["id"]] = {
@@ -3442,6 +3678,7 @@ CHOICE_INPUTS = {
 TEXT_INPUTS = {
     "email": 200,
     "org": 60,
+    "sector_other": 60,
     "owner": 200,
     "report_to": 200,
     "chair": 200,
@@ -3455,7 +3692,16 @@ TEXT_INPUTS = {
 }
 # Saved on the workspace: what each part of onboarding produced.
 SIGNUP_FIELDS = ("regions", "plan", "email", "org")
-SETUP_FIELDS = ("org", "sector", "size", "hq", "regions", *SETUP_DEFAULTS, "laws")
+SETUP_FIELDS = (
+    "org",
+    "sector",
+    "sector_other",
+    "size",
+    "hq",
+    "regions",
+    *SETUP_DEFAULTS,
+    "laws",
+)
 
 
 def _merge_inputs(state, data):
@@ -3482,10 +3728,22 @@ def _merge_inputs(state, data):
     return state
 
 
+# Forms whose main button names them ("form" in the button data): Teams leaves empty
+# inputs out, so the inputs alone can't always tell these apart.
+FORMS = {
+    "regions": 2,
+    "signup": 3,
+    "organisation": 6,
+    "policy": 7,
+    "section": 36,
+    "details": 38,
+}
+
+
 def _source_screen(data):
     """Which form a button press came from, told apart by the inputs it sent."""
-    if data.get("form") == "details":  # screen 38 also sends the policy fields
-        return 38
+    if data.get("form") in FORMS:
+        return FORMS[data["form"]]
     if "role" in data:
         return 39
     if "ev_status" in data:
@@ -3514,6 +3772,7 @@ def _validate(state, data):
     checks = {
         2: [
             (not state.get("regions"), "Pick at least one region."),
+            (bool(state.get("email")) and not _is_email(state["email"]), "Enter a valid email."),
             (not state.get("agree"), "Please accept the terms to continue."),
         ],
         3: [
@@ -3522,8 +3781,15 @@ def _validate(state, data):
         ],
         6: [
             (not state.get("org"), "Enter your organisation name."),
-            (not state.get("regions"), "Pick at least one region."),
+            (not state.get("sector"), "Select your sector."),
+            (
+                state.get("sector") == "other" and not state.get("sector_other"),
+                "Enter your sector.",
+            ),
+            (not state.get("size"), "Select your size."),
+            (not state.get("hq"), "Select your headquarters."),
         ],
+        36: [(not state.get("section"), "Select a section.")],
         38: [(not state.get("owner"), "Enter the policy owner.")],
         19: [
             (not state.get("sys_name"), "Enter the system name."),
@@ -3547,6 +3813,8 @@ def _validate(state, data):
                 "Pick at least one law or standard for your policy.",
             ),
             (not state.get("owner"), "Enter the policy owner."),
+            (not state.get("approver"), "Select who approves the policy."),
+            (not state.get("iso_months"), "Select your ISO/IEC 42001 time frame."),
         ],
     }
     if source == 39:
@@ -3579,7 +3847,7 @@ def _person(state):
 # --- ← Back ----------------------------------------------------------------------------
 # Every card from screen 2 on has a Back button. The card state remembers the screens
 # visited ("trail"); Back returns to the last one. A card with no trail (a new post in
-# GAIC Dashboard) goes back to the previous setup screen, or to the control panel.
+# ISO42001 Dashboard) goes back to the previous setup screen, or to the control panel.
 
 TRAIL_LENGTH = 8
 SETUP_LAST = 14
@@ -3624,6 +3892,36 @@ def show(screen, state):
     return _with_back(SCREENS[screen](state), state)
 
 
+def _signed_in_email(activity, state):
+    """(email, "login" or "teams") of the person pressing the button, or ("", "")."""
+    if state.get("aad"):
+        user = (
+            get_user_model()
+            .objects.filter(ms_oid=state["aad"], ms_tenant_id=state.get("tenant", ""))
+            .exclude(email="")
+            .first()
+        )
+        if user:
+            return user.email, "login"
+    sender, conversation = activity.get("from") or {}, activity.get("conversation") or {}
+    if not (activity.get("serviceUrl") and sender.get("id") and conversation.get("id")):
+        return "", ""
+    try:
+        member = bot_api.member(activity["serviceUrl"], conversation["id"], sender["id"])
+    except Exception:
+        logger.warning("Could not look up the email of %s", sender.get("id"), exc_info=True)
+        return "", ""
+    email = (member.get("email") or member.get("userPrincipalName") or "")[:200]
+    return email, "teams" if email else ""
+
+
+def handle_submit(activity):
+    """The card that replaces the one whose Action.Submit button was pressed."""
+    data = activity.get("value") or {}
+    invoke = {**activity, "value": {"action": {"verb": data.get("verb"), "data": data}}}
+    return handle_action(invoke)["value"]
+
+
 def handle_action(activity):
     """Answer an adaptiveCard/action invoke with the next screen (invoke response body)."""
     action = (activity.get("value") or {}).get("action") or {}
@@ -3655,6 +3953,14 @@ def handle_action(activity):
     elif target == "defaults":  # "Use defaults" on screen 5: skip the setup forms
         _with_defaults(state)
         _save_policy(tenant_id, state, defaults=True)
+        _track(
+            tenant_id,
+            state,
+            8,
+            first=("installed_at", "policy_ready_at"),
+            choice="defaults",
+            policy_created_at=timezone.now(),
+        )
         _arrive(state, 8)
         card = policy_written_card(state)
     elif target == "trial":
@@ -3670,6 +3976,7 @@ def handle_action(activity):
                 state,
                 pro_trial={**_person(state), "started_at": _now(), "ends_on": state["trial_ends"]},
             )
+        _track(tenant_id, state, 10, first=("trial_started_at",), completed=True)
         _arrive(state, 10)
         card = trial_started_card(state)
     elif target == "na":  # "Not applicable" on a task (screens 23, 27): record it
@@ -3692,7 +3999,8 @@ def handle_action(activity):
         card = SCREENS[_arrive(state, 34)](state)
     elif target == "policy_save":  # "Save and update" on screen 37
         _save_policy_section(tenant_id, state, data)
-        card = SCREENS[_arrive(state, 34)](state)
+        _track(tenant_id, state, last_policy_edit_at=timezone.now())
+        card = SCREENS[_arrive(state, state.get("policy_home") or 34)](state)
     elif target == "reset":  # "Start the tasks again": undo the not-applicable marks
         _clear_not_applicable(tenant_id)
         card = SCREENS[_arrive(state, 23)](state)
@@ -3707,7 +4015,14 @@ def handle_action(activity):
         if error:
             card = SCREENS[_arrive(state, source)](state, error)
         else:
+            if target == 36 and state.get("at") in (8, 34):
+                state["policy_home"] = state["at"]  # Save on screen 37 goes back here
+            if target == 2 and "email" not in state:
+                state["email"], state["email_from"] = _signed_in_email(activity, state)
+                state["email_filled"] = state["email"]
+            came_from = state.get("at")
             _arrive(state, target)
+            _track_progress(tenant_id, state, came_from, target, _source_screen(data))
             if target == 5:
                 _save(
                     tenant_id,
@@ -3780,6 +4095,140 @@ def _save_team_setup(tenant_id, state):
             "finished_at": _now(),
         },
     )
+
+
+# What screen 4 asks the organisation to accept.
+CONSENTED = [
+    "Send you messages and notifications as a bot",
+    "Create the ISO42001 Dashboard channel in the team you add it to",
+    "Read the names of people you pick in forms",
+    "Read the basic profile of the team",
+]
+# The screen 6 answers, saved as soon as Next is pressed.
+ORGANISATION_FIELDS = ("org", "sector", "sector_other", "size", "hq", "regions")
+
+
+def _is_email(value):
+    try:
+        validate_email(value)
+    except ValidationError:
+        return False
+    return True
+
+
+def _email_source(state):
+    if not state.get("email"):
+        return ""
+    if state["email"] == state.get("email_filled") and state.get("email_from"):
+        return state["email_from"]
+    return "typed"
+
+
+def _signup(tenant_id):
+    """The organisation's TeamsSignup; a new one starts from what onboarding saved before."""
+    signup = TeamsSignup.objects.filter(tenant_id=tenant_id).first()
+    if signup:
+        return signup
+    workspace = TeamsWorkspace.objects.filter(tenant_id=tenant_id).first()
+    saved = workspace.onboarding if workspace else {}
+    started = saved.get("signup") or {}
+    signup = TeamsSignup(
+        tenant_id=tenant_id,
+        regions=started.get("regions") or [],
+        email=started.get("email") or "",
+        plan=started.get("plan") or "",
+        org=started.get("org") or "",
+    )
+    for step, key, field, at in (
+        (5, "accepted", "consent_accepted_at", "at"),
+        (8, "policy_created", "policy_created_at", "at"),
+        (10, "pro_trial", "trial_started_at", "started_at"),
+    ):
+        if saved.get(key):
+            setattr(signup, field, parse_datetime(saved[key].get(at) or ""))
+            signup.step = step
+    signup.completed = bool(saved.get("pro_trial"))
+    return signup
+
+
+def _track(tenant_id, state, step=None, first=(), **fields):
+    """
+    Record this organisation's progress on its TeamsSignup: `fields` as given, the
+    `first` timestamps only the first time, and the step (it never goes back).
+    """
+    if not tenant_id:
+        return
+    for _attempt in range(2):  # two first presses at once: the second updates the first
+        signup = _signup(tenant_id)
+        for key, value in fields.items():
+            setattr(signup, key, value)
+        for key in first:
+            if getattr(signup, key) is None:
+                setattr(signup, key, timezone.now())
+        if step:
+            signup.step = max(signup.step, step)
+        signup.updated_by = _person(state)
+        try:
+            signup.save()
+            return
+        except IntegrityError:
+            continue
+
+
+def _track_progress(tenant_id, state, came_from, target, source):
+    """Save what the button just pressed (and validated) moves on from."""
+    if source == 2:
+        _track(
+            tenant_id,
+            state,
+            2,
+            first=("terms_accepted_at",),
+            regions=list(state.get("regions") or []),
+            email=state.get("email", ""),
+            email_source=_email_source(state),
+        )
+    elif source == 3:
+        _track(
+            tenant_id,
+            state,
+            3,
+            first=("privacy_accepted_at",),
+            plan=state.get("plan") or "free",
+            org=state.get("org", ""),
+        )
+    elif target == 5 and came_from == 4:
+        _track(
+            tenant_id,
+            state,
+            4,
+            consent_accepted_at=timezone.now(),
+            consented_permissions=list(CONSENTED),
+        )
+    elif target == 6 and came_from == 5:
+        _track(tenant_id, state, 5, first=("installed_at",), choice="start")
+    elif source == 6:
+        _save_organisation(tenant_id, state)
+        _track(tenant_id, state, 6, setup_saved_at=timezone.now())
+    elif target == 8 and source == 7:
+        _track(
+            tenant_id,
+            state,
+            8,
+            first=("policy_ready_at",),
+            policy_created_at=timezone.now(),
+        )
+    elif target == 9:
+        _track(tenant_id, state, compare_viewed_at=timezone.now())
+
+
+def _save_organisation(tenant_id, state):
+    """Screen 6's answers go straight into the saved setup."""
+    workspace = TeamsWorkspace.objects.filter(tenant_id=tenant_id).first()
+    if not workspace:
+        return
+    setup = {**(workspace.onboarding.get("setup") or {})}
+    setup.update({key: state.get(key) for key in ORGANISATION_FIELDS})
+    _save(tenant_id, state, setup=setup)
 
 
 def _save_policy(tenant_id, state, defaults=False):

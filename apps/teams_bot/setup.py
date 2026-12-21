@@ -1,6 +1,6 @@
 """
-Automatic Teams setup: create (or find) the organization's "GAIC.now" team,
-with the GAIC channels, using the signed-in user's delegated Graph token.
+Automatic Teams setup: create (or find) the organization's "iso42001ready" team,
+with its channels, using the signed-in user's delegated Graph token.
 
 Runs as its own step after Microsoft login (apps.users.microsoft), asking for
 Team.Create, Team.ReadBasic.All and Channel.ReadBasic.All only; none need an
@@ -12,9 +12,9 @@ so Channel.Create, which does need an admin, is not used. Teams creates a team
 asynchronously (HTTP 202), so we poll briefly until it is readable; if it is
 still provisioning, the next sign-in picks it up.
 
-Once the team is ready, the gaic.now Teams app (the bot) is installed into it
+Once the team is ready, the iso42001ready Teams app (the bot) is installed into it
 too, with its RSC permissions consented by the user (the team's owner), so the
-bot posts the onboarding cards in GAIC Dashboard without anyone adding the app
+bot posts the onboarding cards in ISO42001 Dashboard without anyone adding the app
 by hand. If that install fails, the team still works and the app can be added
 from Teams.
 
@@ -31,7 +31,7 @@ import requests
 from django.conf import settings
 from django.db import IntegrityError
 
-from .install import CHANNELS, DASHBOARD_CHANNEL, RSC_PERMISSIONS
+from .install import CHANNELS, DASHBOARD_NAMES, RSC_PERMISSIONS
 from .models import TeamsWorkspace
 
 logger = logging.getLogger(__name__)
@@ -44,13 +44,15 @@ SCOPES = ["Team.Create", "Team.ReadBasic.All", "Channel.ReadBasic.All", "AppCata
 # the token anyway and install_app() succeeds; elsewhere the install is refused
 # and the app is added to the team from Teams instead.
 INSTALL_ATTEMPTS = 4
-TEAM_NAME = "GAIC.now"
-TEAM_DESCRIPTION = "GAIC.now: AI governance and compliance updates for your organization."
+TEAM_NAME = "iso42001ready"
+# The team's name before the iso42001ready rename: an organisation that has it keeps it.
+TEAM_NAMES = [TEAM_NAME, "GAIC.now"]
+TEAM_DESCRIPTION = "iso42001ready: AI governance and compliance updates for your organization."
 TIMEOUT = 10
 # Total wait for a new team to become readable: POLL_ATTEMPTS * POLL_INTERVAL seconds.
 POLL_ATTEMPTS = 8
 POLL_INTERVAL = 3
-# Looks for the GAIC Dashboard channel once the team is readable.
+# Looks for the ISO42001 Dashboard channel once the team is readable.
 CHANNEL_ATTEMPTS = 5
 
 
@@ -89,7 +91,7 @@ def _dashboard_channel(token, team_id):
         if resp.status_code != 200:
             continue
         for channel in resp.json().get("value", []):
-            if (channel.get("displayName") or "").lower() == DASHBOARD_CHANNEL.lower():
+            if (channel.get("displayName") or "").lower() in {n.lower() for n in DASHBOARD_NAMES}:
                 return channel
     return None
 
@@ -101,7 +103,7 @@ def _mark_ready(workspace, team, token):
     try:
         dashboard = _dashboard_channel(token, workspace.team_id)
     except Exception:
-        logger.exception("Finding GAIC Dashboard failed for team %s", workspace.team_id)
+        logger.exception("Finding ISO42001 Dashboard failed for team %s", workspace.team_id)
         dashboard = None
     if dashboard:
         workspace.dashboard_channel_id = dashboard.get("id") or ""
@@ -120,12 +122,12 @@ def _mark_failed(workspace, error):
 
 
 def _find_joined_team(token):
-    """An existing GAIC.now team the user is already a member of."""
+    """An existing iso42001ready team the user is already a member of."""
     resp = _graph("GET", "/me/joinedTeams?$select=id,displayName", token)
     if resp.status_code != 200:
         return None
     for team in resp.json().get("value", []):
-        if (team.get("displayName") or "").strip().lower() == TEAM_NAME.lower():
+        if (team.get("displayName") or "").strip().lower() in {n.lower() for n in TEAM_NAMES}:
             return team
     return None
 
@@ -147,7 +149,9 @@ def _create_team(token, workspace):
         },
     )
     if resp.status_code not in (201, 202):
-        logger.warning("GAIC.now team creation failed: %s %s", resp.status_code, resp.text[:300])
+        logger.warning(
+            "iso42001ready team creation failed: %s %s", resp.status_code, resp.text[:300]
+        )
         return _mark_failed(workspace, f"Create team failed ({resp.status_code}): {resp.text}")
 
     # 202: the new id is in Content-Location / Location, e.g. "/teams('<id>')".
@@ -170,11 +174,11 @@ def _create_team(token, workspace):
 
 
 def _catalog_app_id(token):
-    """The gaic.now app's id in this organization's Teams app catalog."""
+    """The iso42001ready app's id in this organization's Teams app catalog."""
     flt = quote(f"externalId eq '{settings.TEAMS_APP_ID}'")
     resp = _graph("GET", f"/appCatalogs/teamsApps?$filter={flt}&$select=id", token)
     if resp.status_code != 200:
-        logger.warning("Looking up gaic.now in the app catalog failed: %s", resp.status_code)
+        logger.warning("Looking up iso42001ready in the app catalog failed: %s", resp.status_code)
         return None
     apps = resp.json().get("value", [])
     return apps[0]["id"] if apps else None
@@ -182,13 +186,13 @@ def _catalog_app_id(token):
 
 def install_app(token, team_id):
     """
-    Add the gaic.now Teams app (bot) to the team, consenting its RSC permissions
+    Add the iso42001ready Teams app (bot) to the team, consenting its RSC permissions
     as the signed-in team owner. Teams then sends the bot its install event, and
-    the bot posts the onboarding card in GAIC Dashboard. Returns True on success.
+    the bot posts the onboarding card in ISO42001 Dashboard. Returns True on success.
     """
     app_id = _catalog_app_id(token)
     if not app_id:
-        logger.warning("gaic.now is not in this organization's Teams app catalog")
+        logger.warning("iso42001ready is not in this organization's Teams app catalog")
         return False
     body = {
         "teamsApp@odata.bind": f"{GRAPH}/appCatalogs/teamsApps/{app_id}",
@@ -208,14 +212,17 @@ def install_app(token, team_id):
         if resp.status_code not in (404, 429, 500, 502, 503):
             break
     logger.warning(
-        "Installing gaic.now into team %s failed: %s %s", team_id, resp.status_code, resp.text[:300]
+        "Installing iso42001ready into team %s failed: %s %s",
+        team_id,
+        resp.status_code,
+        resp.text[:300],
     )
     return False
 
 
 def ensure_gaic_team(access_token, user, tenant_id):
     """
-    Make sure the user's organization has a GAIC.now team with the gaic.now app
+    Make sure the user's organization has a iso42001ready team with the iso42001ready app
     in it, and return {"status", "team_id", "team_name", "web_url"}. Status is
     one of: ready, provisioning, not_member (team exists but this user is not
     in it), failed.
@@ -227,7 +234,7 @@ def ensure_gaic_team(access_token, user, tenant_id):
             try:
                 install_app(access_token, workspace.team_id)
             except Exception:
-                logger.exception("Installing gaic.now failed for tenant %s", tenant_id)
+                logger.exception("Installing iso42001ready failed for tenant %s", tenant_id)
     return result
 
 
@@ -268,5 +275,5 @@ def _ensure_team(access_token, user, tenant_id):
 
         return _create_team(access_token, workspace)
     except Exception:
-        logger.exception("GAIC.now team setup failed for tenant %s", tenant_id)
+        logger.exception("iso42001ready team setup failed for tenant %s", tenant_id)
         return {"status": "failed", "team_id": "", "team_name": TEAM_NAME, "web_url": ""}

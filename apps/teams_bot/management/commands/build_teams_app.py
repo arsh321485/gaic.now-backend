@@ -42,18 +42,21 @@ def manifest(version):
             # for the Teams Store and shown as the verified publisher.
             **({"mpnId": settings.MICROSOFT_PARTNER_ID} if settings.MICROSOFT_PARTNER_ID else {}),
         },
-        "name": {"short": "gaic.now", "full": "gaic.now - Get AI Compliant Now"},
+        "name": {
+            "short": "iso42001ready",
+            "full": "iso42001ready - AI compliance, certification-ready",
+        },
         "description": {
             "short": "AI governance and compliance updates in your team channels.",
             "full": (
-                "gaic.now tracks AI regulations and their obligations for your organization. "
-                "Add it to a team and it creates the GAIC Dashboard channel, walks you "
+                "iso42001ready tracks AI regulations and their obligations for your organization. "
+                "Add it to a team and it creates the ISO42001 Dashboard channel, walks you "
                 "through setup there and posts compliance updates. "
-                "It only reads messages sent to gaic.now or actions on its own cards."
+                "It only reads messages sent to iso42001ready or actions on its own cards."
             ),
         },
         "icons": {"color": "color.png", "outline": "outline.png"},
-        "accentColor": "#2741FF",
+        "accentColor": "#04261B",
         "bots": [
             {
                 "botId": settings.MICROSOFT_CLIENT_ID,
@@ -106,11 +109,11 @@ def _placeholder_icons():
 
 
 class Command(BaseCommand):
-    help = "Build the Microsoft Teams app package (zip) for gaic.now."
+    help = "Build the Microsoft Teams app package (zip) for iso42001ready."
 
     def add_arguments(self, parser):
         parser.add_argument("--app-version", default="1.0.0", help="Bump for every upload.")
-        parser.add_argument("--out", default="dist/gaic-now-teams-app.zip")
+        parser.add_argument("--out", default="dist/iso42001ready-teams-app.zip")
 
     def handle(self, *args, **options):
         if not settings.MICROSOFT_CLIENT_ID:
