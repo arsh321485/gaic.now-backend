@@ -82,6 +82,16 @@ def no_sleep():
         yield
 
 
+@pytest.fixture(autouse=True)
+def background_now():
+    """Publishing runs in a thread; here it runs right away, in the test's connection."""
+    with (
+        patch("apps.teams_bot.setup._in_background", lambda fn, *args: fn(*args)),
+        patch("apps.teams_bot.setup.close_old_connections"),
+    ):
+        yield
+
+
 def run(graph, user):
     with patch("apps.teams_bot.setup._graph", graph):
         return setup.ensure_gaic_team("token", user, TENANT)
@@ -562,9 +572,23 @@ def test_upload_refused_without_teams_admin_role_keeps_the_old_app(user):
             ("GET", f"/teams/{TEAM_ID}/installedApps"): [installed("1.0.4")],
         }
     )
+    user.ms_oid = OID
+    user.save()
     assert publish(graph, user)["status"] == "ready"
     ws = TeamsWorkspace.objects.get(tenant_id=TENANT)
     assert ws.app_version == "1.0.4" and ws.app_outdated()
+    assert ws.update_tried(OID)  # not sent through setup again for this version
+
+
+def test_publishing_never_holds_up_the_sign_in(user):
+    """Uploading can outlast the web request's time limit, so it runs after the response."""
+    ready_workspace(bot_installed=True)
+    graph = FakeGraph({("GET", f"/teams/{TEAM_ID}"): [TEAM]})
+    with patch("apps.teams_bot.setup._in_background") as later:
+        assert publish(graph, user)["status"] == "ready"
+    fn, *args = later.call_args.args
+    assert fn is setup._publish_in_background and args == ["token", user, TENANT]
+    assert not [p for m, p, _ in graph.calls if p.startswith("/appCatalogs")]
 
 
 def test_without_publish_the_catalog_is_never_written(user):
@@ -624,8 +648,10 @@ def test_admin_setup_publishes(msal_app, ensure, db):
         "id_token_claims": CLAIMS,
         "access_token": "graph-token",
     }
-    client.get("/api/v1/auth/microsoft/callback/", {"code": "c2", "state": "abc"})
+    ready_workspace()  # the app is not in the team yet: still straight to Teams
+    res = client.get("/api/v1/auth/microsoft/callback/", {"code": "c2", "state": "abc"})
     assert ensure.call_args.kwargs == {"publish": True}
+    assert res.status_code == 302 and res["Location"] == DASHBOARD_URL
 
 
 def test_admin_approval_lets_everyone_try_the_update_again(db):

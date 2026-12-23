@@ -240,6 +240,8 @@ def _teams_setup_callback(request, stored):
         )
     workspace = TeamsWorkspace.objects.filter(tenant_id=pending["tenant"]).first()
     link = (workspace and workspace.teams_link()) or team["web_url"] or fallback
+    if stored.get("admin"):
+        return _keep_opener(HttpResponseRedirect(link))  # the app is published in the background
     if workspace and workspace.app_outdated():
         # This sign-in could not bring the app up to date; don't ask this person again.
         workspace.mark_update_tried(pending["oid"])

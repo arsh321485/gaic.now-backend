@@ -31,12 +31,13 @@ as a status.
 
 import logging
 import re
+import threading
 import time
 from urllib.parse import quote
 
 import requests
 from django.conf import settings
-from django.db import IntegrityError
+from django.db import IntegrityError, close_old_connections
 
 from .app_package import APP_VERSION, package, version_key
 from .install import CHANNELS, DASHBOARD_NAMES, OLD_TEAM_NAMES, RSC_PERMISSIONS, TEAM_NAME
@@ -353,13 +354,39 @@ def ensure_gaic_team(access_token, user, tenant_id, publish=False):
     """
     result = _ensure_team(access_token, user, tenant_id)
     if result["status"] == TeamsWorkspace.Status.READY:
-        workspace = TeamsWorkspace.objects.filter(tenant_id=tenant_id).first()
-        if workspace:
-            try:
-                _ensure_app(access_token, workspace, publish)
-            except Exception:
-                logger.exception("Installing iso42001ready failed for tenant %s", tenant_id)
+        if publish:
+            # Uploading the package and upgrading the team can outlast the web
+            # request's time limit, so the sign-in opens Teams while this runs.
+            _in_background(_publish_in_background, access_token, user, tenant_id)
+        else:
+            _app_for(access_token, tenant_id, publish=False)
     return result
+
+
+def _in_background(fn, *args):
+    threading.Thread(target=fn, args=args, daemon=True).start()
+
+
+def _app_for(token, tenant_id, publish):
+    workspace = TeamsWorkspace.objects.filter(tenant_id=tenant_id).first()
+    if workspace:
+        try:
+            _ensure_app(token, workspace, publish)
+        except Exception:
+            logger.exception("Installing iso42001ready failed for tenant %s", tenant_id)
+    return workspace
+
+
+def _publish_in_background(token, user, tenant_id):
+    try:
+        workspace = _app_for(token, tenant_id, publish=True)
+        if workspace and workspace.app_outdated() and user and user.ms_oid:
+            # No Teams admin role, say: don't send this person through setup again.
+            workspace.mark_update_tried(user.ms_oid)
+    except Exception:
+        logger.exception("Publishing iso42001ready failed for tenant %s", tenant_id)
+    finally:
+        close_old_connections()
 
 
 def _ensure_team(access_token, user, tenant_id):
