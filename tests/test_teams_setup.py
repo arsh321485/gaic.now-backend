@@ -637,10 +637,10 @@ def test_not_an_admin_falls_back_to_basic_scopes(msal_app, ensure, db):
     assert res.status_code == 200
     consent = res.context["consent_url"]
     assert consent.startswith(f"https://login.microsoftonline.com/{TENANT}/v2.0/adminconsent?")
-    assert "AppCatalog.ReadWrite.All" in consent and "state=admin-consent" in consent
+    assert "graph.microsoft.com%2F.default" in consent and "state=admin-consent" in consent
 
 
-def test_admin_setup_publishes(msal_app, ensure, db):
+def test_admin_setup_publishes(msal_app, ensure, app_graph, db):
     client = Client()
     sign_in(client)
     client.get("/api/v1/auth/microsoft/teams-setup/")
@@ -674,3 +674,97 @@ def test_admin_approval_declined_changes_nothing(db):
     )
     assert res.status_code == 400
     assert TeamsWorkspace.objects.get(tenant_id=TENANT).update_tried(OID)
+
+
+# --- everyone who signs in is added to the team (no join requests) -------------------------
+
+MEMBER_OID = "bbbbbbbb-0000-0000-0000-000000000002"
+
+
+class FakeAppGraph:
+    """bot_api.graph: the app's own Graph calls for one tenant."""
+
+    def __init__(self, members=(), post=201):
+        self.members, self.post, self.calls = list(members), post, []
+
+    def __call__(self, method, path, tenant_id, **kwargs):
+        self.calls.append((method, path, kwargs.get("json")))
+        if method == "GET":
+            return FakeResponse(200, {"value": self.members})
+        return FakeResponse(self.post)
+
+
+@pytest.fixture
+def app_graph(no_app_permissions):
+    no_app_permissions.return_value = {setup.MEMBER_PERMISSION}
+    graph = FakeAppGraph()
+    with patch("apps.teams_bot.bot_api.graph", graph):
+        yield graph
+
+
+def test_a_new_person_is_added_to_the_team_as_a_member(db, app_graph):
+    ws = ready_workspace()
+    assert setup.join_team(ws, MEMBER_OID) == "added"
+    method, path, body = app_graph.calls[-1]
+    assert (method, path) == ("POST", f"/teams/{TEAM_ID}/members")
+    assert body["roles"] == [] and body["user@odata.bind"].endswith(f"/users('{MEMBER_OID}')")
+    lookup = app_graph.calls[0][1]
+    assert lookup.startswith(f"/teams/{TEAM_ID}/members?$filter=") and MEMBER_OID in lookup
+
+
+def test_someone_already_in_the_team_is_left_as_they_are(db, app_graph):
+    app_graph.members = [{"id": "m-1", "roles": ["owner"]}]
+    assert setup.join_team(ready_workspace(), MEMBER_OID) == "member"
+    assert [c for c in app_graph.calls if c[0] == "POST"] == []  # an owner stays an owner
+
+
+def test_without_the_admin_grant_nobody_is_added(db, no_app_permissions):
+    with patch("apps.teams_bot.bot_api.graph") as graph:
+        assert setup.join_team(ready_workspace(), MEMBER_OID) == "no_permission"
+    graph.assert_not_called()
+    # Looked again with a new token, in case the admin approved a moment ago.
+    assert no_app_permissions.call_args.kwargs == {"fresh": True}
+
+
+def test_only_a_real_account_id_is_ever_used(db, app_graph):
+    assert setup.join_team(ready_workspace(), "x') or true or ('") == "failed"
+    assert app_graph.calls == []
+
+
+def test_a_refused_add_never_breaks_sign_in(db, app_graph):
+    app_graph.post = 403
+    assert setup.join_team(ready_workspace(), MEMBER_OID) == "failed"
+
+
+def test_sign_in_adds_the_person_before_teams_opens(msal_app, app_graph, db):
+    ready_workspace(bot_installed=True, app_version=app_package.APP_VERSION)
+    res = sign_in(Client())
+    assert popup_target(res) == DASHBOARD_URL
+    assert ("POST", f"/teams/{TEAM_ID}/members") in [(m, p) for m, p, _ in app_graph.calls]
+    assert f"/users('{OID}')" in app_graph.calls[-1][2]["user@odata.bind"]
+
+
+def test_admin_without_the_member_grant_is_sent_to_approve_it(msal_app, ensure, db):
+    ready_workspace()
+    client = Client()
+    sign_in(client)
+    client.get("/api/v1/auth/microsoft/teams-setup/")
+    msal_app.acquire_token_by_auth_code_flow.return_value = {
+        "id_token_claims": CLAIMS,
+        "access_token": "graph-token",
+    }
+    res = client.get("/api/v1/auth/microsoft/callback/", {"code": "c2", "state": "abc"})
+    assert res.status_code == 302
+    assert res["Location"].startswith(
+        f"https://login.microsoftonline.com/{TENANT}/v2.0/adminconsent?"
+    )
+    assert "graph.microsoft.com%2F.default" in res["Location"]
+
+
+def test_after_approval_the_admin_can_open_the_dashboard(db):
+    ready_workspace(dashboard_channel_id="19:dash@thread.tacv2")
+    res = Client().get(
+        "/api/v1/auth/microsoft/callback/",
+        {"admin_consent": "True", "tenant": TENANT, "state": "admin-consent"},
+    )
+    assert res.context["teams_url"].startswith("https://teams.microsoft.com/l/channel/")

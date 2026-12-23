@@ -3,6 +3,8 @@ Outgoing calls for the Teams bot: Bot Connector (send messages) and app-only
 Microsoft Graph (create channels with the team's RSC grant).
 """
 
+import base64
+import json
 import time
 from urllib.parse import quote
 
@@ -54,6 +56,18 @@ def graph_app_token(tenant_id):
     tokens issued for that tenant; no admin consent is involved.
     """
     return _client_credentials_token(tenant_id, GRAPH_SCOPE)
+
+
+def graph_app_roles(tenant_id, fresh=False):
+    """
+    The Application permissions an admin granted us in this tenant (the token's "roles").
+    RSC grants are not listed. `fresh` skips the cached token, e.g. right after a grant.
+    """
+    if fresh:
+        _tokens.pop((tenant_id, GRAPH_SCOPE), None)
+    payload = graph_app_token(tenant_id).split(".")[1]
+    claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    return set(claims.get("roles") or [])
 
 
 def graph(method, path, tenant_id, **kwargs):

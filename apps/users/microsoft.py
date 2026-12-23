@@ -16,7 +16,8 @@ Flow (the frontend opens step 1 in a popup / new tab):
      the app to the organization's catalog; anyone else falls back to the basic
      scopes and is shown a link to send their admin (admin consent, step 4).
   4. GET /api/v1/auth/microsoft/callback/?admin_consent=True&state=admin-consent:
-     the admin approved; the next sign-in publishes the app.
+     the admin approved every permission, including the Application permission
+     that adds each person who signs in to the iso42001ready team (no join requests).
 
 The MSAL auth-code flow (state, nonce, PKCE verifier) is kept in the Django
 session between the two requests; both are top-level navigations on the
@@ -92,12 +93,15 @@ def teams_url(tenant_id):
 
 
 def admin_consent_url(request, tenant_id):
-    """The link a Microsoft 365 admin opens to approve the admin scopes for everyone."""
-    scopes = " ".join(f"https://graph.microsoft.com/{s}" for s in teams_setup.ADMIN_SCOPES)
+    """
+    The link a Microsoft 365 admin opens to approve, for everyone, every permission
+    on the app registration: the admin scopes and the Application permission that
+    adds people to the team (Application permissions can only be granted this way).
+    """
     query = urlencode(
         {
             "client_id": settings.MICROSOFT_CLIENT_ID,
-            "scope": scopes,
+            "scope": "https://graph.microsoft.com/.default",
             "redirect_uri": _callback_url(request),
             "state": ADMIN_CONSENT_STATE,
         }
@@ -240,7 +244,11 @@ def _teams_setup_callback(request, stored):
         )
     workspace = TeamsWorkspace.objects.filter(tenant_id=pending["tenant"]).first()
     link = (workspace and workspace.teams_link()) or team["web_url"] or fallback
+    joined = workspace and workspace.team_id and teams_setup.join_team(workspace, pending["oid"])
     if stored.get("admin"):
+        if joined == "no_permission":
+            # One more approval, so everyone else is added to the team on sign-in.
+            return _keep_opener(HttpResponseRedirect(admin_consent_url(request, pending["tenant"])))
         return _keep_opener(HttpResponseRedirect(link))  # the app is published in the background
     if workspace and workspace.app_outdated():
         # This sign-in could not bring the app up to date; don't ask this person again.
@@ -258,15 +266,22 @@ def _admin_consent_callback(request):
     """Microsoft's answer to admin_consent_url: everyone gets to try the update again."""
     tenant_id = request.GET.get("tenant", "")
     approved = request.GET.get("admin_consent", "").lower() == "true"
-    if approved and tenant_id:
-        TeamsWorkspace.objects.filter(tenant_id=tenant_id).update(app_update={})
-    else:
+    workspace = TeamsWorkspace.objects.filter(tenant_id=tenant_id).first() if tenant_id else None
+    if approved and workspace:
+        workspace.app_update = {}
+        workspace.save(update_fields=["app_update", "updated_at"])
+    elif not approved:
         logger.warning(
             "Admin consent not given: %s %s",
             request.GET.get("error", ""),
             request.GET.get("error_description", "")[:200],
         )
-    context = {"approved": approved, "frontend_url": settings.FRONTEND_URL}
+    teams_link = workspace.teams_link() if workspace and workspace.team_id else ""
+    context = {
+        "approved": approved,
+        "frontend_url": settings.FRONTEND_URL,
+        "teams_url": teams_link,
+    }
     return render(request, "teams_bot/admin_consent.html", context, status=200 if approved else 400)
 
 
@@ -311,6 +326,9 @@ def microsoft_callback(request):
     workspace = TeamsWorkspace.objects.filter(tenant_id=claims["tid"]).first()
     ready = workspace is not None and workspace.status == TeamsWorkspace.Status.READY
     open_in_teams = (ready and workspace.teams_link()) or teams_url(claims["tid"])
+    if ready and workspace.team_id:
+        # Into the team before Teams opens, so nobody has to approve a join request.
+        teams_setup.join_team(workspace, claims["oid"])
     current = ready and (not workspace.app_outdated() or workspace.update_tried(claims["oid"]))
     if ready and workspace.bot_installed and current:
         context["teams_url"] = open_in_teams

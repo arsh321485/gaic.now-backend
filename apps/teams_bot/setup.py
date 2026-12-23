@@ -39,6 +39,7 @@ import requests
 from django.conf import settings
 from django.db import IntegrityError, close_old_connections
 
+from . import bot_api
 from .app_package import APP_VERSION, package, version_key
 from .install import CHANNELS, DASHBOARD_NAMES, OLD_TEAM_NAMES, RSC_PERMISSIONS, TEAM_NAME
 from .models import TeamsWorkspace
@@ -61,6 +62,9 @@ ADMIN_SCOPES = [
     "AppCatalog.ReadWrite.All",
     "TeamsAppInstallation.ReadWriteSelfForTeam",
 ]
+# Application permission (admin consent) to add people to the iso42001ready team.
+MEMBER_PERMISSION = "TeamMember.ReadWrite.All"
+GUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 INSTALL_ATTEMPTS = 4
 # An organisation whose team still has its old name keeps it (the bot renames it).
 TEAM_NAMES = [TEAM_NAME, *OLD_TEAM_NAMES]
@@ -361,6 +365,55 @@ def ensure_gaic_team(access_token, user, tenant_id, publish=False):
         else:
             _app_for(access_token, tenant_id, publish=False)
     return result
+
+
+def join_team(workspace, oid):
+    """
+    Make the signed-in person a member of the organization's iso42001ready team, so
+    opening ISO42001 Dashboard never asks a team owner to approve a join request.
+    Uses the app's own Graph token and the TeamMember.ReadWrite.All Application
+    permission an admin grants once (admin consent). Only ever this team and this
+    person; someone already in it (an owner too) is left as they are.
+
+    Returns "member", "added", "no_permission" or "failed"; never raises.
+    """
+    tenant_id = workspace.tenant_id
+    if not (workspace.team_id and GUID.fullmatch(oid or "")):
+        return "failed"
+    try:
+        roles = bot_api.graph_app_roles(tenant_id)
+        if MEMBER_PERMISSION not in roles:
+            roles = bot_api.graph_app_roles(tenant_id, fresh=True)  # granted just now?
+        if MEMBER_PERMISSION not in roles:
+            logger.info("Tenant %s has not granted %s", tenant_id, MEMBER_PERMISSION)
+            return "no_permission"
+        members = f"/teams/{workspace.team_id}/members"
+        flt = quote(f"(microsoft.graph.aadUserConversationMember/userId eq '{oid}')")
+        resp = bot_api.graph("GET", f"{members}?$filter={flt}", tenant_id)
+        if resp.status_code == 200 and resp.json().get("value"):
+            return "member"
+        resp = bot_api.graph(
+            "POST",
+            members,
+            tenant_id,
+            json={
+                "@odata.type": "#microsoft.graph.aadUserConversationMember",
+                "roles": [],
+                "user@odata.bind": f"{GRAPH}/users('{oid}')",
+            },
+        )
+        if resp.status_code in (200, 201, 204, 409):
+            return "added"
+        logger.warning(
+            "Adding %s to team %s failed: %s %s",
+            oid,
+            workspace.team_id,
+            resp.status_code,
+            resp.text[:300],
+        )
+    except Exception:
+        logger.exception("Adding %s to the iso42001ready team failed", oid)
+    return "failed"
 
 
 def _in_background(fn, *args):

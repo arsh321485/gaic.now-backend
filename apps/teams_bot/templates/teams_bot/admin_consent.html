@@ -12,7 +12,12 @@
 <body>
   {% if approved %}
     <h2>iso42001ready is approved</h2>
-    <p>Thank you. Sign in to iso42001ready once more and the app is added to Microsoft Teams for your organization.</p>
+    <p>Thank you. Everyone in your organization who signs in to iso42001ready is now added to its team in Microsoft Teams.</p>
+    {% if teams_url %}
+      <p><a href="{{ teams_url }}">Open ISO42001 Dashboard in Microsoft Teams</a></p>
+    {% else %}
+      <p>Sign in to iso42001ready once more to finish setting up Microsoft Teams.</p>
+    {% endif %}
   {% else %}
     <h2>iso42001ready was not approved</h2>
     <p>Nothing was changed. You can open the approval link again whenever you are ready.</p>
