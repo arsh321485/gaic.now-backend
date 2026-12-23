@@ -7,10 +7,16 @@ Flow (the frontend opens step 1 in a popup / new tab):
   2. Microsoft redirects back to GET /api/v1/auth/microsoft/callback/
      -> user is created or found, gaic JWTs are issued and posted to the
         frontend window (window.opener.postMessage), then this tab opens Teams.
-  3. Only when the organization has no iso42001ready team yet: the tab continues to
+  3. Only when the organization has no iso42001ready team yet, or the app is missing
+     from it or out of date: the tab continues to
      GET /api/v1/auth/microsoft/teams-setup/, which asks Microsoft for the
      team-setup scopes separately (so login never depends on them), creates
      the team with its channels (apps.teams_bot.setup) and opens ISO42001 Dashboard.
+     It first asks for the admin scopes, so an admin's one approval also publishes
+     the app to the organization's catalog; anyone else falls back to the basic
+     scopes and is shown a link to send their admin (admin consent, step 4).
+  4. GET /api/v1/auth/microsoft/callback/?admin_consent=True&state=admin-consent:
+     the admin approved; the next sign-in publishes the app.
 
 The MSAL auth-code flow (state, nonce, PKCE verifier) is kept in the Django
 session between the two requests; both are top-level navigations on the
@@ -38,6 +44,7 @@ logger = logging.getLogger(__name__)
 
 SESSION_KEY = "microsoft_auth_flow"
 TEAMS_SETUP_KEY = "microsoft_teams_setup"
+ADMIN_CONSENT_STATE = "admin-consent"
 # openid/profile/offline_access are added by MSAL itself. Keep this to
 # low-risk scopes users can approve themselves, so sign-in never needs an
 # admin. Teams channels are created by the Teams app (apps.teams_bot), not here.
@@ -82,6 +89,20 @@ def _keep_opener(response):
 
 def teams_url(tenant_id):
     return "https://teams.microsoft.com/?" + urlencode({"tenantId": tenant_id})
+
+
+def admin_consent_url(request, tenant_id):
+    """The link a Microsoft 365 admin opens to approve the admin scopes for everyone."""
+    scopes = " ".join(f"https://graph.microsoft.com/{s}" for s in teams_setup.ADMIN_SCOPES)
+    query = urlencode(
+        {
+            "client_id": settings.MICROSOFT_CLIENT_ID,
+            "scope": scopes,
+            "redirect_uri": _callback_url(request),
+            "state": ADMIN_CONSENT_STATE,
+        }
+    )
+    return f"https://login.microsoftonline.com/{tenant_id}/v2.0/adminconsent?{query}"
 
 
 def get_or_create_microsoft_user(claims):
@@ -151,11 +172,27 @@ def microsoft_teams_setup(request):
     if not pending or not settings.MICROSOFT_CLIENT_ID:
         return HttpResponseRedirect("https://teams.microsoft.com/")
 
+    # Ask for the admin scopes unless this person already could not approve them.
+    workspace = TeamsWorkspace.objects.filter(tenant_id=pending["tenant"]).first()
+    admin = not pending.get("basic") and not (workspace and workspace.update_tried(pending["oid"]))
     flow = _msal_app().initiate_auth_code_flow(
-        teams_setup.SCOPES, redirect_uri=_callback_url(request), login_hint=pending["login_hint"]
+        teams_setup.ADMIN_SCOPES if admin else teams_setup.SCOPES,
+        redirect_uri=_callback_url(request),
+        login_hint=pending["login_hint"],
     )
-    request.session[SESSION_KEY] = {"flow": flow, "frontend": "", "purpose": "teams_setup"}
+    request.session[SESSION_KEY] = {
+        "flow": flow,
+        "frontend": "",
+        "purpose": "teams_setup",
+        "admin": admin,
+    }
     return _keep_opener(HttpResponseRedirect(flow["auth_uri"]))
+
+
+def _mark_update_tried(tenant_id, oid):
+    workspace = TeamsWorkspace.objects.filter(tenant_id=tenant_id).first()
+    if workspace:
+        workspace.mark_update_tried(oid)
 
 
 def _teams_setup_callback(request, stored):
@@ -176,6 +213,11 @@ def _teams_setup_callback(request, stored):
             result.get("error"),
             result.get("error_description", "")[:200],
         )
+        if stored.get("admin"):
+            # Not an admin (or the admin said no): set up the team with the basic scopes.
+            _mark_update_tried(pending["tenant"], pending["oid"])
+            request.session[TEAMS_SETUP_KEY] = {**pending, "basic": True}
+            return _keep_opener(HttpResponseRedirect(reverse("microsoft-teams-setup")))
         return failed(
             "iso42001ready could not set up its team in Microsoft Teams. If your organization "
             "requires it, ask your Microsoft 365 admin to approve iso42001ready, then sign in "
@@ -189,18 +231,47 @@ def _teams_setup_callback(request, stored):
         )
 
     user = User.objects.filter(pk=pending["user"]).first()
-    team = teams_setup.ensure_gaic_team(result.get("access_token", ""), user, pending["tenant"])
+    team = teams_setup.ensure_gaic_team(
+        result.get("access_token", ""), user, pending["tenant"], publish=bool(stored.get("admin"))
+    )
     if team["status"] == "failed":
         return failed(
             "iso42001ready could not create its team in Microsoft Teams. Please try again later."
         )
     workspace = TeamsWorkspace.objects.filter(tenant_id=pending["tenant"]).first()
     link = (workspace and workspace.teams_link()) or team["web_url"] or fallback
+    if workspace and workspace.app_outdated():
+        # This sign-in could not bring the app up to date; don't ask this person again.
+        workspace.mark_update_tried(pending["oid"])
+        if not workspace.bot_installed and not workspace.app_version:
+            context = {
+                "teams_url": link,
+                "consent_url": admin_consent_url(request, pending["tenant"]),
+            }
+            return _keep_opener(render(request, "teams_bot/setup_needs_admin.html", context))
     return _keep_opener(HttpResponseRedirect(link))
+
+
+def _admin_consent_callback(request):
+    """Microsoft's answer to admin_consent_url: everyone gets to try the update again."""
+    tenant_id = request.GET.get("tenant", "")
+    approved = request.GET.get("admin_consent", "").lower() == "true"
+    if approved and tenant_id:
+        TeamsWorkspace.objects.filter(tenant_id=tenant_id).update(app_update={})
+    else:
+        logger.warning(
+            "Admin consent not given: %s %s",
+            request.GET.get("error", ""),
+            request.GET.get("error_description", "")[:200],
+        )
+    context = {"approved": approved, "frontend_url": settings.FRONTEND_URL}
+    return render(request, "teams_bot/admin_consent.html", context, status=200 if approved else 400)
 
 
 @require_GET
 def microsoft_callback(request):
+    if request.GET.get("state") == ADMIN_CONSENT_STATE:
+        return _admin_consent_callback(request)
     stored = request.session.pop(SESSION_KEY, None)
     if stored and stored.get("purpose") == "teams_setup":
         return _teams_setup_callback(request, stored)
@@ -232,12 +303,14 @@ def microsoft_callback(request):
         return _keep_opener(render(request, "users/microsoft_callback.html", context, status=400))
 
     # The organization's iso42001ready team (apps.teams_bot). If it isn't set up yet,
-    # or the iso42001ready app isn't in it, the popup continues to the Teams setup
-    # step, which creates the team and/or adds the app.
+    # the iso42001ready app isn't in it, or the app is out of date (and this person
+    # hasn't already tried to update it), the popup continues to the Teams setup
+    # step, which creates the team, adds the app and/or publishes the new version.
     workspace = TeamsWorkspace.objects.filter(tenant_id=claims["tid"]).first()
     ready = workspace is not None and workspace.status == TeamsWorkspace.Status.READY
     open_in_teams = (ready and workspace.teams_link()) or teams_url(claims["tid"])
-    if ready and workspace.bot_installed:
+    current = ready and (not workspace.app_outdated() or workspace.update_tried(claims["oid"]))
+    if ready and workspace.bot_installed and current:
         context["teams_url"] = open_in_teams
     else:
         request.session[TEAMS_SETUP_KEY] = {

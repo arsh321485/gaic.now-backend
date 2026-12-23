@@ -1,0 +1,29 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>iso42001ready - Admin approval</title>
+  <style>
+    body { font-family: system-ui, sans-serif; text-align: center; margin-top: 12vh; color: #222; padding: 0 16px; }
+    p { max-width: 560px; margin: 12px auto; line-height: 1.5; }
+    .link { display: flex; gap: 8px; max-width: 560px; margin: 16px auto; }
+    .link input { flex: 1; min-width: 0; padding: 8px; border: 1px solid #bbb; border-radius: 6px; font-size: 13px; }
+    button, .open { padding: 8px 14px; border-radius: 6px; border: 0; background: #04261B; color: #fff; font-size: 14px; cursor: pointer; text-decoration: none; }
+  </style>
+</head>
+<body>
+  <h2>Your iso42001ready team is ready</h2>
+  <p>
+    To add the iso42001ready app to Microsoft Teams automatically, a Microsoft 365 admin
+    (Global Administrator or Teams Administrator) needs to approve iso42001ready once
+    for your organization. Send them this link:
+  </p>
+  <div class="link">
+    <input id="consent" type="text" readonly value="{{ consent_url }}" aria-label="Admin approval link">
+    <button type="button" onclick="navigator.clipboard.writeText(document.getElementById('consent').value); this.textContent='Copied'">Copy</button>
+  </div>
+  <p>After they approve, sign in to iso42001ready again and the app is added for everyone.</p>
+  <p><a class="open" href="{{ teams_url }}">Open Microsoft Teams</a></p>
+</body>
+</html>

@@ -25,6 +25,12 @@ class TeamsWorkspace(models.Model):
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.CREATING)
     # Whether the iso42001ready Teams app (bot) is currently added to the team.
     bot_installed = models.BooleanField(default=False)
+    # Version of the iso42001ready app known to be in the team ("" = not known).
+    app_version = models.CharField(max_length=20, blank=True, default="")
+    # People whose sign-in could not bring the app up to app_package.APP_VERSION
+    # (no admin approval, or no Teams admin role): {"version": ..., "tried": [oid, ...]}.
+    # They are not asked again for that version; an admin's approval clears it.
+    app_update = models.JSONField(default=dict, blank=True)
     # Answers from the onboarding cards (regions, plan, organisation, ...).
     onboarding = models.JSONField(default=dict, blank=True)
     error = models.TextField(blank=True, default="")
@@ -39,6 +45,25 @@ class TeamsWorkspace(models.Model):
 
     def __str__(self):
         return f"{self.team_name or 'iso42001ready'} ({self.tenant_id}, {self.status})"
+
+    def app_outdated(self):
+        from .app_package import APP_VERSION
+
+        return self.app_version != APP_VERSION
+
+    def update_tried(self, oid):
+        from .app_package import APP_VERSION
+
+        update = self.app_update or {}
+        return update.get("version") == APP_VERSION and oid in update.get("tried", [])
+
+    def mark_update_tried(self, oid):
+        from .app_package import APP_VERSION
+
+        update = self.app_update or {}
+        tried = update.get("tried", []) if update.get("version") == APP_VERSION else []
+        self.app_update = {"version": APP_VERSION, "tried": [*tried, oid][-200:]}
+        self.save(update_fields=["app_update", "updated_at"])
 
     def teams_link(self):
         """

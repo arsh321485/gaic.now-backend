@@ -8,74 +8,14 @@ Icons are read from apps/teams_bot/teams_app/ (color.png 192x192, outline.png
 32x32 white on transparent); plain placeholders are written there if missing.
 """
 
-import json
 import struct
-import zipfile
 import zlib
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.core.management.base import BaseCommand
 
-from apps.teams_bot.install import RSC_PERMISSIONS
-
-ASSETS = Path(__file__).resolve().parents[2] / "teams_app"
-
-
-def manifest(version):
-    backend, frontend = urlsplit(settings.BACKEND_URL), urlsplit(settings.FRONTEND_URL)
-    return {
-        "$schema": "https://developer.microsoft.com/en-us/json-schemas/teams/v1.25/MicrosoftTeams.schema.json",
-        "manifestVersion": "1.25",
-        "version": version,
-        "id": settings.TEAMS_APP_ID,
-        # Required by Teams for new uploads: the app works in standard, shared
-        # and private channels (it only uses its own channels' basics).
-        "supportsChannelFeatures": "tier1",
-        "developer": {
-            "name": "SecureITLab",
-            "websiteUrl": settings.FRONTEND_URL,
-            "privacyUrl": f"{settings.FRONTEND_URL}/privacy",
-            "termsOfUseUrl": f"{settings.FRONTEND_URL}/terms",
-            # Partner Center (Microsoft AI Cloud Partner Program) id; required
-            # for the Teams Store and shown as the verified publisher.
-            **({"mpnId": settings.MICROSOFT_PARTNER_ID} if settings.MICROSOFT_PARTNER_ID else {}),
-        },
-        "name": {
-            "short": "iso42001ready",
-            "full": "iso42001ready - AI compliance, certification-ready",
-        },
-        "description": {
-            "short": "AI governance and compliance updates in your team channels.",
-            "full": (
-                "iso42001ready tracks AI regulations and their obligations for your organization. "
-                "Add it to a team and it creates the ISO42001 Dashboard channel, walks you "
-                "through setup there and posts compliance updates. "
-                "It only reads messages sent to iso42001ready or actions on its own cards."
-            ),
-        },
-        "icons": {"color": "color.png", "outline": "outline.png"},
-        "accentColor": "#04261B",
-        "bots": [
-            {
-                "botId": settings.MICROSOFT_CLIENT_ID,
-                "scopes": ["team", "personal"],
-                "isNotificationOnly": False,
-                "supportsFiles": False,
-            }
-        ],
-        "permissions": ["identity", "messageTeamMembers"],
-        "validDomains": [backend.netloc, frontend.netloc],
-        "webApplicationInfo": {"id": settings.MICROSOFT_CLIENT_ID},
-        "authorization": {
-            "permissions": {
-                "resourceSpecific": [
-                    {"name": name, "type": "Application"} for name in RSC_PERMISSIONS
-                ]
-            }
-        },
-    }
+from apps.teams_bot.app_package import APP_VERSION, ASSETS, package
 
 
 def _png(size, pixel):
@@ -112,7 +52,7 @@ class Command(BaseCommand):
     help = "Build the Microsoft Teams app package (zip) for iso42001ready."
 
     def add_arguments(self, parser):
-        parser.add_argument("--app-version", default="1.0.0", help="Bump for every upload.")
+        parser.add_argument("--app-version", default=APP_VERSION, help="Bump for every upload.")
         parser.add_argument("--out", default="dist/iso42001ready-teams-app.zip")
 
     def handle(self, *args, **options):
@@ -122,10 +62,5 @@ class Command(BaseCommand):
         _placeholder_icons()
         out = Path(options["out"])
         out.parent.mkdir(parents=True, exist_ok=True)
-        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as package:
-            package.writestr(
-                "manifest.json", json.dumps(manifest(options["app_version"]), indent=2)
-            )
-            package.write(ASSETS / "color.png", "color.png")
-            package.write(ASSETS / "outline.png", "outline.png")
+        out.write_bytes(package(options["app_version"]))
         self.stdout.write(self.style.SUCCESS(f"Teams app package: {out.resolve()}"))

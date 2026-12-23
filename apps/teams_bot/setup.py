@@ -18,6 +18,13 @@ bot posts the onboarding cards in ISO42001 Dashboard without anyone adding the a
 by hand. If that install fails, the team still works and the app can be added
 from Teams.
 
+Publishing the app: the setup step first asks for ADMIN_SCOPES, which a Microsoft
+365 admin approves once for the whole organization. With them, the app package
+(apps.teams_bot.app_package) is uploaded to the organization's app catalog, or
+updated there when a newer version ships, and the team's install is upgraded, so
+nobody uploads a zip in the Teams admin center. Without an admin,
+apps.users.microsoft falls back to SCOPES and only the team is set up.
+
 Nothing here raises: failures are recorded on the TeamsWorkspace and reported
 as a status.
 """
@@ -31,6 +38,7 @@ import requests
 from django.conf import settings
 from django.db import IntegrityError
 
+from .app_package import APP_VERSION, package, version_key
 from .install import CHANNELS, DASHBOARD_NAMES, OLD_TEAM_NAMES, RSC_PERMISSIONS, TEAM_NAME
 from .models import TeamsWorkspace
 
@@ -39,10 +47,19 @@ logger = logging.getLogger(__name__)
 GRAPH = "https://graph.microsoft.com/v1.0"
 SCOPES = ["Team.Create", "Team.ReadBasic.All", "Channel.ReadBasic.All", "AppCatalog.Read.All"]
 # Installing the app also needs TeamsAppInstallation.ReadWriteSelfForTeam, which
-# requires admin consent, so it is never requested (asking would block setup).
+# requires admin consent, so SCOPES never asks for it (asking would block setup).
 # Where an admin has granted it for the organization, Microsoft includes it in
 # the token anyway and install_app() succeeds; elsewhere the install is refused
 # and the app is added to the team from Teams instead.
+# What an admin approves once so the app is also published and kept up to date.
+# Uploading to the catalog needs the Teams Administrator (or Global Administrator) role too.
+ADMIN_SCOPES = [
+    "Team.Create",
+    "Team.ReadBasic.All",
+    "Channel.ReadBasic.All",
+    "AppCatalog.ReadWrite.All",
+    "TeamsAppInstallation.ReadWriteSelfForTeam",
+]
 INSTALL_ATTEMPTS = 4
 # An organisation whose team still has its old name keeps it (the bot renames it).
 TEAM_NAMES = [TEAM_NAME, *OLD_TEAM_NAMES]
@@ -55,12 +72,12 @@ POLL_INTERVAL = 3
 CHANNEL_ATTEMPTS = 5
 
 
-def _graph(method, path, token, **kwargs):
+def _graph(method, path, token, headers=None, timeout=TIMEOUT, **kwargs):
     return requests.request(
         method,
         f"{GRAPH}{path}",
-        headers={"Authorization": f"Bearer {token}"},
-        timeout=TIMEOUT,
+        headers={"Authorization": f"Bearer {token}", **(headers or {})},
+        timeout=timeout,
         **kwargs,
     )
 
@@ -172,35 +189,92 @@ def _create_team(token, workspace):
     return _result(workspace)
 
 
-def _catalog_app_id(token):
-    """The iso42001ready app's id in this organization's Teams app catalog."""
+def _catalog_app(token):
+    """
+    The iso42001ready app in this organization's Teams app catalog: {"id", "version"}
+    (its newest published version), or None.
+    """
     flt = quote(f"externalId eq '{settings.TEAMS_APP_ID}'")
-    resp = _graph("GET", f"/appCatalogs/teamsApps?$filter={flt}&$select=id", token)
+    expand = quote("appDefinitions($select=version,publishingState)")
+    resp = _graph("GET", f"/appCatalogs/teamsApps?$filter={flt}&$expand={expand}", token)
     if resp.status_code != 200:
         logger.warning("Looking up iso42001ready in the app catalog failed: %s", resp.status_code)
         return None
     apps = resp.json().get("value", [])
-    return apps[0]["id"] if apps else None
+    if not apps:
+        return None
+    versions = [
+        d.get("version", "")
+        for d in apps[0].get("appDefinitions") or []
+        if d.get("publishingState", "published") == "published"
+    ]
+    return {"id": apps[0]["id"], "version": max(versions, key=version_key, default="")}
 
 
-def install_app(token, team_id):
+def publish_app(token, app):
+    """
+    Upload the app package (APP_VERSION) to the organization's app catalog: a new app,
+    or a new version of `app`. Needs AppCatalog.ReadWrite.All and a Teams admin.
+    Returns the catalog app ({"id", "version"}) on success, else None.
+    """
+    path = f"/appCatalogs/teamsApps/{app['id']}/appDefinitions" if app else "/appCatalogs/teamsApps"
+    resp = _graph(
+        "POST",
+        path,
+        token,
+        headers={"Content-Type": "application/zip"},
+        data=package(),
+        timeout=30,
+    )
+    if resp.status_code not in (200, 201):
+        logger.warning(
+            "Publishing iso42001ready %s failed: %s %s",
+            APP_VERSION,
+            resp.status_code,
+            resp.text[:300],
+        )
+        return None
+    app_id = app["id"] if app else resp.json().get("id", "")
+    return {"id": app_id, "version": APP_VERSION} if app_id else None
+
+
+def _installed_app(token, team_id, app_id):
+    """
+    The app's install in the team: {"id", "version"}, {} when it is not installed, or
+    None when the team's apps cannot be read (the token has no permission for it).
+    """
+    expand = quote("teamsApp,teamsAppDefinition")
+    resp = _graph("GET", f"/teams/{team_id}/installedApps?$expand={expand}", token)
+    if resp.status_code != 200 or "value" not in resp.json():
+        return None
+    for item in resp.json()["value"]:
+        if (item.get("teamsApp") or {}).get("id") == app_id:
+            version = (item.get("teamsAppDefinition") or {}).get("version", "")
+            return {"id": item.get("id", ""), "version": version}
+    return {}
+
+
+def _consent():
+    return {
+        "resourceSpecificPermissions": [
+            {"permissionValue": name, "permissionType": "Application"} for name in RSC_PERMISSIONS
+        ]
+    }
+
+
+def install_app(token, team_id, app_id=None):
     """
     Add the iso42001ready Teams app (bot) to the team, consenting its RSC permissions
     as the signed-in team owner. Teams then sends the bot its install event, and
     the bot posts the onboarding card in ISO42001 Dashboard. Returns True on success.
     """
-    app_id = _catalog_app_id(token)
+    app_id = app_id or (_catalog_app(token) or {}).get("id")
     if not app_id:
         logger.warning("iso42001ready is not in this organization's Teams app catalog")
         return False
     body = {
         "teamsApp@odata.bind": f"{GRAPH}/appCatalogs/teamsApps/{app_id}",
-        "consentedPermissionSet": {
-            "resourceSpecificPermissions": [
-                {"permissionValue": name, "permissionType": "Application"}
-                for name in RSC_PERMISSIONS
-            ]
-        },
+        "consentedPermissionSet": _consent(),
     }
     for attempt in range(INSTALL_ATTEMPTS):
         if attempt:
@@ -219,19 +293,70 @@ def install_app(token, team_id):
     return False
 
 
-def ensure_gaic_team(access_token, user, tenant_id):
+def upgrade_app(token, team_id, installation_id):
+    """Move the team's install to the catalog's newest version. Returns True on success."""
+    resp = _graph(
+        "POST",
+        f"/teams/{team_id}/installedApps/{installation_id}/upgrade",
+        token,
+        json={"consentedPermissionSet": _consent()},
+    )
+    if resp.status_code in (200, 204):
+        return True
+    logger.warning(
+        "Upgrading iso42001ready in team %s failed: %s %s",
+        team_id,
+        resp.status_code,
+        resp.text[:300],
+    )
+    return False
+
+
+def _ensure_app(token, workspace, publish):
+    """
+    Make sure the team has the app, first publishing APP_VERSION to the catalog when
+    `publish` (the token carries ADMIN_SCOPES). Records the version now in the team.
+    """
+    app = _catalog_app(token)
+    if publish and (not app or version_key(app["version"]) < version_key(APP_VERSION)):
+        app = publish_app(token, app) or app
+    if not app:
+        if not workspace.bot_installed:
+            logger.warning("iso42001ready is not in this organization's Teams app catalog")
+        return
+    installed = _installed_app(token, workspace.team_id, app["id"])
+    if installed is None:  # the team's apps cannot be read: add it unless the bot is there
+        if workspace.bot_installed or not install_app(token, workspace.team_id, app["id"]):
+            return
+        version = app["version"]
+    elif not installed:
+        if not install_app(token, workspace.team_id, app["id"]):
+            return
+        version = app["version"]
+    elif version_key(installed["version"]) < version_key(app["version"]):
+        upgraded = upgrade_app(token, workspace.team_id, installed["id"])
+        version = app["version"] if upgraded else installed["version"]
+    else:
+        version = installed["version"]
+    if version and version != workspace.app_version:
+        workspace.app_version = version
+        workspace.save(update_fields=["app_version", "updated_at"])
+
+
+def ensure_gaic_team(access_token, user, tenant_id, publish=False):
     """
     Make sure the user's organization has a iso42001ready team with the iso42001ready app
     in it, and return {"status", "team_id", "team_name", "web_url"}. Status is
     one of: ready, provisioning, not_member (team exists but this user is not
-    in it), failed.
+    in it), failed. With `publish` (an admin approved ADMIN_SCOPES) the app is also
+    uploaded to, or updated in, the organization's app catalog.
     """
     result = _ensure_team(access_token, user, tenant_id)
     if result["status"] == TeamsWorkspace.Status.READY:
         workspace = TeamsWorkspace.objects.filter(tenant_id=tenant_id).first()
-        if workspace and not workspace.bot_installed:
+        if workspace:
             try:
-                install_app(access_token, workspace.team_id)
+                _ensure_app(access_token, workspace, publish)
             except Exception:
                 logger.exception("Installing iso42001ready failed for tenant %s", tenant_id)
     return result

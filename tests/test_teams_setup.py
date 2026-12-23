@@ -4,7 +4,7 @@ from unittest.mock import patch
 import pytest
 from django.test import Client
 
-from apps.teams_bot import install, setup
+from apps.teams_bot import app_package, install, setup
 from apps.teams_bot.models import TeamsWorkspace
 from apps.users.models import User
 
@@ -46,12 +46,14 @@ class FakeGraph:
             ("GET", f"/teams/{TEAM_ID}/channels"): [channel_list(["General", *CHANNEL_NAMES])],
             ("GET", "/appCatalogs/teamsApps"): [CATALOG],
             ("POST", f"/teams/{TEAM_ID}/installedApps"): [FakeResponse(201)],
+            # The basic scopes cannot read the team's apps.
+            ("GET", f"/teams/{TEAM_ID}/installedApps"): [FakeResponse(403)],
             **{key: list(responses) for key, responses in routes.items()},
         }
         self.calls = []
 
     def __call__(self, method, path, token, **kwargs):
-        self.calls.append((method, path, kwargs.get("json")))
+        self.calls.append((method, path, kwargs.get("json", kwargs.get("data"))))
         matches = [k for k in self.routes if k[0] == method and path.startswith(k[1])]
         if not matches:
             raise AssertionError(f"unexpected Graph call {method} {path}")
@@ -363,7 +365,7 @@ def test_without_a_team_the_popup_continues_to_teams_setup(msal_app, db):
     assert setup_res.status_code == 302
     assert setup_res["Location"].startswith("https://login.microsoftonline.com/")
     scopes = msal_app.initiate_auth_code_flow.call_args.args[0]
-    assert scopes == setup.SCOPES
+    assert scopes == setup.ADMIN_SCOPES  # an admin's approval also publishes the app
     assert msal_app.initiate_auth_code_flow.call_args.kwargs["login_hint"] == "priya@contoso.com"
 
 
@@ -388,6 +390,8 @@ def test_teams_setup_refused_shows_message_but_user_stays_signed_in(msal_app, en
     sign_in(client)
     client.get("/api/v1/auth/microsoft/teams-setup/")
     msal_app.acquire_token_by_auth_code_flow.return_value = {"error": "consent_required"}
+    client.get("/api/v1/auth/microsoft/callback/", {"error": "consent_required"})  # admin scopes
+    client.get("/api/v1/auth/microsoft/teams-setup/")
     res = client.get("/api/v1/auth/microsoft/callback/", {"error": "consent_required"})
 
     assert res.status_code == 400
@@ -421,6 +425,7 @@ def test_with_a_ready_team_the_popup_opens_it_directly(msal_app, db):
         status="ready",
         web_url=DASHBOARD_URL,
         bot_installed=True,
+        app_version=app_package.APP_VERSION,
     )
     res = sign_in(Client())
     assert popup_target(res) == DASHBOARD_URL
@@ -446,3 +451,200 @@ def test_teams_link_opens_dashboard_in_documented_format(db):
         f"?groupId={TEAM_ID}&tenantId={TENANT}"
     )
     assert TeamsWorkspace(tenant_id=TENANT, web_url=TEAM_URL).teams_link() == TEAM_URL
+
+
+# --- publishing the app without the Teams admin center ---------------------------------------
+
+
+def catalog(version):
+    definitions = [{"version": version, "publishingState": "published"}]
+    return FakeResponse(200, {"value": [{"id": "catalog-app-1", "appDefinitions": definitions}]})
+
+
+def installed(version):
+    item = {
+        "id": "install-1",
+        "teamsApp": {"id": "catalog-app-1"},
+        "teamsAppDefinition": {"version": version},
+    }
+    return FakeResponse(200, {"value": [item]})
+
+
+def publish(graph, user):
+    with patch("apps.teams_bot.setup._graph", graph):
+        return setup.ensure_gaic_team("token", user, TENANT, publish=True)
+
+
+def ready_workspace(**fields):
+    return TeamsWorkspace.objects.create(
+        tenant_id=TENANT, team_id=TEAM_ID, status="ready", web_url=DASHBOARD_URL, **fields
+    )
+
+
+def test_package_carries_the_current_version():
+    import io
+    import zipfile
+
+    with zipfile.ZipFile(io.BytesIO(app_package.package())) as zipped:
+        manifest = json.loads(zipped.read("manifest.json"))
+        assert {"color.png", "outline.png"} <= set(zipped.namelist())
+    assert manifest["version"] == app_package.APP_VERSION
+    assert app_package.version_key("1.0.10") > app_package.version_key("1.0.9")
+
+
+def test_admin_scopes_publish_and_install_but_never_create_channels():
+    assert "AppCatalog.ReadWrite.All" in setup.ADMIN_SCOPES
+    assert "TeamsAppInstallation.ReadWriteSelfForTeam" in setup.ADMIN_SCOPES
+    assert "Channel.Create" not in setup.ADMIN_SCOPES
+
+
+def test_admin_uploads_the_app_when_the_catalog_has_none(user):
+    ready_workspace()
+    graph = FakeGraph(
+        {
+            ("GET", f"/teams/{TEAM_ID}"): [TEAM],
+            ("GET", "/appCatalogs/teamsApps"): [FakeResponse(200, {"value": []})],
+            ("POST", "/appCatalogs/teamsApps"): [FakeResponse(201, {"id": "catalog-new"})],
+            ("GET", f"/teams/{TEAM_ID}/installedApps"): [FakeResponse(200, {"value": []})],
+        }
+    )
+    publish(graph, user)
+
+    (zipped,) = graph.posted("/appCatalogs/teamsApps")
+    assert zipped == app_package.package()
+    (body,) = graph.posted(f"/teams/{TEAM_ID}/installedApps")
+    assert body["teamsApp@odata.bind"].endswith("/appCatalogs/teamsApps/catalog-new")
+    assert TeamsWorkspace.objects.get(tenant_id=TENANT).app_version == app_package.APP_VERSION
+
+
+def test_admin_updates_an_older_app_and_upgrades_the_team(user):
+    ready_workspace(bot_installed=True)
+    graph = FakeGraph(
+        {
+            ("GET", f"/teams/{TEAM_ID}"): [TEAM],
+            ("GET", "/appCatalogs/teamsApps"): [catalog("1.0.4")],
+            ("POST", "/appCatalogs/teamsApps/catalog-app-1/appDefinitions"): [FakeResponse(201)],
+            ("GET", f"/teams/{TEAM_ID}/installedApps"): [installed("1.0.4")],
+            ("POST", f"/teams/{TEAM_ID}/installedApps/install-1/upgrade"): [FakeResponse(204)],
+        }
+    )
+    publish(graph, user)
+
+    assert len(graph.posted("/appCatalogs/teamsApps/catalog-app-1/appDefinitions")) == 1
+    (body,) = graph.posted(f"/teams/{TEAM_ID}/installedApps/install-1/upgrade")
+    consented = body["consentedPermissionSet"]["resourceSpecificPermissions"]
+    assert {p["permissionValue"] for p in consented} == set(install.RSC_PERMISSIONS)
+    assert graph.posted(f"/teams/{TEAM_ID}/installedApps") == []
+    assert TeamsWorkspace.objects.get(tenant_id=TENANT).app_version == app_package.APP_VERSION
+
+
+def test_an_up_to_date_app_is_left_alone(user):
+    ready_workspace(bot_installed=True)
+    graph = FakeGraph(
+        {
+            ("GET", f"/teams/{TEAM_ID}"): [TEAM],
+            ("GET", "/appCatalogs/teamsApps"): [catalog(app_package.APP_VERSION)],
+            ("GET", f"/teams/{TEAM_ID}/installedApps"): [installed(app_package.APP_VERSION)],
+        }
+    )
+    publish(graph, user)
+    assert [c for c in graph.calls if c[0] == "POST"] == []
+    assert TeamsWorkspace.objects.get(tenant_id=TENANT).app_version == app_package.APP_VERSION
+
+
+def test_upload_refused_without_teams_admin_role_keeps_the_old_app(user):
+    ready_workspace(bot_installed=True)
+    graph = FakeGraph(
+        {
+            ("GET", f"/teams/{TEAM_ID}"): [TEAM],
+            ("GET", "/appCatalogs/teamsApps"): [catalog("1.0.4")],
+            ("POST", "/appCatalogs/teamsApps/catalog-app-1/appDefinitions"): [FakeResponse(403)],
+            ("GET", f"/teams/{TEAM_ID}/installedApps"): [installed("1.0.4")],
+        }
+    )
+    assert publish(graph, user)["status"] == "ready"
+    ws = TeamsWorkspace.objects.get(tenant_id=TENANT)
+    assert ws.app_version == "1.0.4" and ws.app_outdated()
+
+
+def test_without_publish_the_catalog_is_never_written(user):
+    ready_workspace()
+    graph = FakeGraph(
+        {
+            ("GET", f"/teams/{TEAM_ID}"): [TEAM],
+            ("GET", "/appCatalogs/teamsApps"): [catalog("1.0.4")],
+        }
+    )
+    run(graph, user)
+    assert not [p for m, p, _ in graph.calls if m == "POST" and p.startswith("/appCatalogs")]
+    assert len(graph.posted(f"/teams/{TEAM_ID}/installedApps")) == 1
+
+
+def test_an_out_of_date_app_sends_the_popup_through_setup(msal_app, db):
+    ready_workspace(bot_installed=True, app_version="1.0.4")
+    assert popup_target(sign_in(Client())).endswith("/auth/microsoft/teams-setup/")
+
+
+def test_someone_who_already_tried_the_update_goes_straight_to_teams(msal_app, db):
+    ws = ready_workspace(bot_installed=True, app_version="1.0.4")
+    ws.mark_update_tried(OID)
+    assert popup_target(sign_in(Client())) == DASHBOARD_URL
+
+
+def test_not_an_admin_falls_back_to_basic_scopes(msal_app, ensure, db):
+    ready_workspace()
+    client = Client()
+    sign_in(client)
+    client.get("/api/v1/auth/microsoft/teams-setup/")
+    msal_app.acquire_token_by_auth_code_flow.return_value = {"error": "access_denied"}
+    res = client.get("/api/v1/auth/microsoft/callback/", {"error": "access_denied"})
+    assert res.status_code == 302 and res["Location"] == "/api/v1/auth/microsoft/teams-setup/"
+    assert TeamsWorkspace.objects.get(tenant_id=TENANT).update_tried(OID)
+
+    client.get("/api/v1/auth/microsoft/teams-setup/")
+    assert msal_app.initiate_auth_code_flow.call_args.args[0] == setup.SCOPES
+    msal_app.acquire_token_by_auth_code_flow.return_value = {
+        "id_token_claims": CLAIMS,
+        "access_token": "graph-token",
+    }
+    res = client.get("/api/v1/auth/microsoft/callback/", {"code": "c3", "state": "abc"})
+    assert ensure.call_args.kwargs == {"publish": False}
+    # The app is still not in the team: the page gives the link to send an admin.
+    assert res.status_code == 200
+    consent = res.context["consent_url"]
+    assert consent.startswith(f"https://login.microsoftonline.com/{TENANT}/v2.0/adminconsent?")
+    assert "AppCatalog.ReadWrite.All" in consent and "state=admin-consent" in consent
+
+
+def test_admin_setup_publishes(msal_app, ensure, db):
+    client = Client()
+    sign_in(client)
+    client.get("/api/v1/auth/microsoft/teams-setup/")
+    msal_app.acquire_token_by_auth_code_flow.return_value = {
+        "id_token_claims": CLAIMS,
+        "access_token": "graph-token",
+    }
+    client.get("/api/v1/auth/microsoft/callback/", {"code": "c2", "state": "abc"})
+    assert ensure.call_args.kwargs == {"publish": True}
+
+
+def test_admin_approval_lets_everyone_try_the_update_again(db):
+    ws = ready_workspace(bot_installed=True, app_version="1.0.4")
+    ws.mark_update_tried(OID)
+    res = Client().get(
+        "/api/v1/auth/microsoft/callback/",
+        {"admin_consent": "True", "tenant": TENANT, "state": "admin-consent"},
+    )
+    assert res.status_code == 200 and res.context["approved"]
+    assert not TeamsWorkspace.objects.get(tenant_id=TENANT).update_tried(OID)
+
+
+def test_admin_approval_declined_changes_nothing(db):
+    ws = ready_workspace(bot_installed=True, app_version="1.0.4")
+    ws.mark_update_tried(OID)
+    res = Client().get(
+        "/api/v1/auth/microsoft/callback/",
+        {"error": "access_denied", "tenant": TENANT, "state": "admin-consent"},
+    )
+    assert res.status_code == 400
+    assert TeamsWorkspace.objects.get(tenant_id=TENANT).update_tried(OID)
